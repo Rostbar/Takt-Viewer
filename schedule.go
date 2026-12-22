@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata"
 )
@@ -53,7 +54,7 @@ type Platform struct {
 	id, group, name string
 	pos             Point
 	station         int
-	berlin          bool
+	inCity          bool
 }
 
 type Timing struct {
@@ -81,6 +82,7 @@ type Trip struct {
 }
 
 type Network struct {
+	realtime atomic.Pointer[Realtime]
 	stations []Station
 	trips    []*Trip
 	version  string
@@ -88,7 +90,7 @@ type Network struct {
 
 type archive map[string]*zip.File
 
-// Resolve column names once. The VBB file order can change between releases.
+// Resolve column names once. The column order can change between releases.
 func (a archive) read(name, fields string, consume func([]string)) error {
 	file := a[name+".txt"]
 	if file == nil {
@@ -187,6 +189,7 @@ func (a archive) loadTrips() (map[string]*Trip, error) {
 	modes := map[string]string{
 		"3": "bus", "700": "bus", "0": "tram", "900": "tram", "1": "u", "400": "u",
 		"109": "s", "2": "rail", "100": "rail", "106": "rail",
+		"402": "u", "702": "bus", "1200": "ferry",
 	}
 	routes := map[string]Route{}
 	err = a.read("routes", "route_id route_short_name route_type", func(r []string) {
@@ -208,7 +211,7 @@ func (a archive) loadTrips() (map[string]*Trip, error) {
 	return trips, err
 }
 
-func (a archive) loadTimes() ([]*Trip, error) {
+func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 	trips, err := a.loadTrips()
 	if err != nil {
 		return nil, err
@@ -220,7 +223,7 @@ func (a archive) loadTimes() ([]*Trip, error) {
 			parts := strings.SplitN(r[0], ":", 4)
 			group = strings.Join(parts[:min(3, len(parts))], ":") + "|" + r[1]
 		}
-		stops[r[0]] = &Platform{id: r[0], group: group, name: cleanName(r[1]), pos: point(r[2], r[3]), station: -1, berlin: strings.HasPrefix(r[0], "de:11000:")}
+		stops[r[0]] = &Platform{id: r[0], group: group, name: cleanName(r[1]), pos: point(r[2], r[3]), station: -1, inCity: strings.HasPrefix(r[0], stopPrefix)}
 	})
 	if err != nil {
 		return nil, err
@@ -254,7 +257,7 @@ func (a archive) loadTimes() ([]*Trip, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(order, func(t *Trip) bool {
-		return len(t.times) < 2 || !slices.ContainsFunc(t.times, func(c Timing) bool { return c.stop.berlin })
+		return len(t.times) < 2 || !slices.ContainsFunc(t.times, func(c Timing) bool { return c.stop.inCity })
 	}), nil
 }
 
@@ -335,7 +338,7 @@ func (net *Network) linkPaths(shapes map[string][]Point) {
 	}
 }
 
-func loadNetwork(filename string) (*Network, error) {
+func loadNetwork(filename, stopPrefix string) (*Network, error) {
 	z, err := zip.OpenReader(filename)
 	if err != nil {
 		return nil, err
@@ -346,7 +349,7 @@ func loadNetwork(filename string) (*Network, error) {
 		a[file.Name] = file
 	}
 	if a["trips.txt"] == nil {
-		return nil, fmt.Errorf("kein VBB-Fahrplan")
+		return nil, fmt.Errorf("kein GTFS-Fahrplan")
 	}
 	// Shapes and departures are independent streams in the ZIP archive.
 	shapes := map[string][]Point{}
@@ -370,7 +373,7 @@ func loadNetwork(filename string) (*Network, error) {
 			shapes[r[0]] = points
 		})
 	}()
-	trips, err := a.loadTimes()
+	trips, err := a.loadTimes(stopPrefix)
 	shapeErr := <-done
 	if err != nil {
 		return nil, err
@@ -379,7 +382,7 @@ func loadNetwork(filename string) (*Network, error) {
 		return nil, shapeErr
 	}
 	if len(trips) == 0 {
-		return nil, fmt.Errorf("keine Fahrten in Berlin")
+		return nil, fmt.Errorf("keine Fahrten im Stadtgebiet")
 	}
 	net := &Network{trips: trips, version: a["trips.txt"].Modified.Format("02.01.2006")}
 	net.indexStations()

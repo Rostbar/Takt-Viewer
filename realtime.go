@@ -30,12 +30,12 @@ func (u *Update) Matches(routeID string) bool {
 	return id == "" || id == routeID
 }
 
-func fetchRealtime(etag string) (*Realtime, string, error) {
-	req, err := http.NewRequest(http.MethodGet, "https://production.gtfsrt.vbb.de/data", nil)
+func fetchRealtime(url, etag string) (*Realtime, string, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, etag, err
 	}
-	req.Header.Set("User-Agent", "BerlinFahrtenkarte/1.0 (local transit viewer)")
+	req.Header.Set("User-Agent", agentName)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -50,7 +50,7 @@ func fetchRealtime(etag string) (*Realtime, string, error) {
 		return nil, etag, nil
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, etag, fmt.Errorf("VBB-Echtzeitdaten: %s", res.Status)
+		return nil, etag, fmt.Errorf("Echtzeitdaten: %s", res.Status)
 	}
 	const maxSize = 64 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
@@ -58,7 +58,7 @@ func fetchRealtime(etag string) (*Realtime, string, error) {
 		return nil, etag, err
 	}
 	if len(raw) > maxSize {
-		return nil, etag, fmt.Errorf("VBB-Echtzeitdaten zu groß")
+		return nil, etag, fmt.Errorf("Echtzeitdaten zu groß")
 	}
 	rt, err := decodeRealtime(raw)
 	if err != nil {
@@ -73,7 +73,7 @@ func decodeRealtime(raw []byte) (*Realtime, error) {
 		return nil, err
 	}
 	if feed.Header.GetTimestamp() == 0 || feed.Header.GetIncrementality() != gtfs.FeedHeader_FULL_DATASET {
-		return nil, fmt.Errorf("VBB-Echtzeitdaten unvollständig")
+		return nil, fmt.Errorf("Echtzeitdaten unvollständig")
 	}
 	rt := &Realtime{
 		Timestamp: int64(feed.Header.GetTimestamp()),

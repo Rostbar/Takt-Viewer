@@ -1,0 +1,196 @@
+package main
+
+import (
+	"archive/zip"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/MobilityData/gtfs-realtime-bindings/golang/gtfs"
+	"google.golang.org/protobuf/proto"
+)
+
+// Translate the national feed's gtfs.de identifiers to hvv IDs. Keep only
+// the regional timetable trips that touch the Hamburg area for translation.
+type RailIndex struct {
+	trips map[string]*Trip
+}
+
+func loadRail(path string) (*RailIndex, error) {
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, err
+	}
+	defer z.Close()
+	a := archive{}
+	for _, file := range z.File {
+		a[file.Name] = file
+	}
+	services, err := a.services()
+	if err != nil {
+		return nil, err
+	}
+
+	// The free regional feed omits headsigns and shapes.
+	routes := map[string]Route{}
+	err = a.read("routes", "route_id route_short_name", func(r []string) {
+		if r[1] != "" {
+			routes[r[0]] = Route{id: r[0], line: strings.ReplaceAll(r[1], " ", "")}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	stops := map[string]*Platform{}
+	err = a.read("stops", "stop_id stop_lat stop_lon", func(r []string) {
+		stops[r[0]] = &Platform{id: r[0], pos: point(r[1], r[2])}
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Index local IDs first so only their complete stop sequences (including
+	// calls outside Hamburg) are held in memory. Row order is unspecified.
+	local := map[string]*Trip{}
+	err = a.read("stop_times", "trip_id stop_id", func(r []string) {
+		if p := stops[r[1]]; p != nil && p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
+			local[r[0]] = nil
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = a.read("trips", "trip_id route_id service_id", func(r []string) {
+		if _, ok := local[r[0]]; !ok {
+			return
+		}
+		route, ok := routes[r[1]]
+		if service := services[r[2]]; service != nil && ok {
+			local[r[0]] = &Trip{id: r[0], route: route, service: service}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = a.read("stop_times", "trip_id stop_id stop_sequence arrival_time departure_time", func(r []string) {
+		trip := local[r[0]]
+		if trip == nil {
+			return
+		}
+		stop := stops[r[1]]
+		arr, dep := seconds(r[3]), seconds(r[4])
+		if stop == nil || arr < 0 || dep < 0 {
+			delete(local, r[0])
+			return
+		}
+		trip.times = append(trip.times, Timing{stop: stop, seq: uint16(number(r[2])), arr: arr, dep: dep})
+	})
+	if err != nil {
+		return nil, err
+	}
+	maps.DeleteFunc(local, func(_ string, t *Trip) bool { return t == nil || len(t.times) < 2 })
+	if len(local) == 0 {
+		return nil, fmt.Errorf("keine Hamburger Bahnfahrten im Regionalfahrplan")
+	}
+	for _, t := range local {
+		slices.SortFunc(t.times, func(a, b Timing) int { return int(a.seq) - int(b.seq) })
+	}
+	return &RailIndex{trips: local}, nil
+}
+
+// gtfs.de reports whole minutes while hvv can use seconds. Require both
+// times and coordinates to agree at every stop, in the same order.
+func railStopsMatch(source, target []Timing) bool {
+	return slices.EqualFunc(source, target, func(a, b Timing) bool {
+		arr, dep := a.arr-b.arr, a.dep-b.dep
+		return arr >= -60 && arr <= 60 && dep >= -60 && dep <= 60 && meters(a.stop.pos, b.stop.pos) <= 250
+	})
+}
+
+func railTarget(source *Trip, candidates []*Trip, date string, weekday time.Weekday) *Trip {
+	var target *Trip
+	for _, t := range candidates {
+		if !t.service.active(date, weekday) || !railStopsMatch(source.times, t.times) {
+			continue
+		}
+		if target != nil {
+			return nil
+		}
+		target = t
+	}
+	return target
+}
+
+// Check the realtime IDs against the national timetable before translating.
+// A feed update may straddle a change of static timetable.
+func railUpdate(u *Update, source, target *Trip) *Update {
+	trip := proto.Clone(u.trip).(*gtfs.TripUpdate)
+	trip.Trip.TripId = proto.String(target.id)
+	trip.Trip.RouteId = proto.String(target.route.id)
+	first := 0
+	for _, st := range trip.StopTimeUpdate {
+		i := first
+		for ; i < len(source.times); i++ {
+			call := source.times[i]
+			if st.StopSequence != nil && uint32(call.seq) != st.GetStopSequence() {
+				continue
+			}
+			if st.GetStopId() != "" && call.stop.id != st.GetStopId() {
+				continue
+			}
+			break
+		}
+		if i == len(source.times) {
+			return nil
+		}
+		if st.StopSequence == nil {
+			// Loops require a sequence number to distinguish repeated stops.
+			if st.GetStopId() == "" || slices.ContainsFunc(source.times[i+1:], func(call Timing) bool { return call.stop.id == st.GetStopId() }) {
+				return nil
+			}
+		}
+		first = i + 1
+		st.StopSequence = proto.Uint32(uint32(target.times[i].seq))
+		st.StopId = proto.String(target.times[i].stop.id)
+	}
+	return &Update{Cancelled: u.Cancelled, trip: trip}
+}
+
+func (index *RailIndex) match(net *Network, rt *Realtime) *Realtime {
+	result := &Realtime{Timestamp: rt.Timestamp, Updates: map[string]*Update{}}
+	byLine := map[string][]*Trip{}
+	for _, t := range net.trips {
+		if t.route.mode == "rail" || t.route.mode == "s" {
+			line := strings.ReplaceAll(t.route.line, " ", "")
+			byLine[line] = append(byLine[line], t)
+		}
+	}
+	for key, u := range rt.Updates {
+		date, id, _ := strings.Cut(key, "/")
+		source := index.trips[id]
+		if source == nil || !u.Matches(source.route.id) {
+			continue
+		}
+		day, err := time.Parse("20060102", date)
+		if err != nil || !source.service.active(date, day.Weekday()) {
+			continue
+		}
+		target := railTarget(source, byLine[source.route.line], date, day.Weekday())
+		if target == nil {
+			continue
+		}
+		outKey := date + "/" + target.id
+		if _, exists := result.Updates[outKey]; exists {
+			// Multiple source trips matched the same hvv trip. Reject all.
+			result.Updates[outKey] = nil
+			continue
+		}
+		if update := railUpdate(u, source, target); update != nil {
+			result.Updates[outKey] = update
+		}
+	}
+	maps.DeleteFunc(result.Updates, func(_ string, u *Update) bool { return u == nil })
+	return result
+}

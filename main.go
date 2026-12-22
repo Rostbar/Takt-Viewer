@@ -4,7 +4,6 @@ import (
 	"embed"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -18,65 +17,6 @@ import (
 
 //go:embed web
 var frontend embed.FS
-
-func download(dir string) (*Network, error) {
-	client := http.Client{Timeout: 3 * time.Minute}
-	req, err := http.NewRequest("GET", "https://unternehmen.vbb.de/gtfs", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "TaktBerlin/1.0 (local Berlin transit map)")
-	response, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("VBB: %s", response.Status)
-	}
-	f, err := os.CreateTemp(dir, "takt-*.zip")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(f.Name())
-	_, err = io.Copy(f, io.LimitReader(response.Body, 300<<20))
-	closeErr := f.Close()
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	n, err := loadNetwork(f.Name())
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Rename(f.Name(), filepath.Join(dir, "vbb.zip")); err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-func loadData(dir string) (*Network, error) {
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(dir, "vbb.zip")
-	file, err := os.Stat(path)
-	fresh := err == nil && time.Since(file.ModTime()) < 24*time.Hour
-	if fresh {
-		if n, err := loadNetwork(path); err == nil {
-			return n, nil
-		}
-	}
-	log.Print("Lade den aktuellen VBB-Fahrplan …")
-	n, err := download(dir)
-	if err == nil {
-		return n, nil
-	}
-	log.Println("Abruf fehlgeschlagen:", err)
-	return loadNetwork(path)
-}
 
 func openPage(url string) {
 	if runtime.GOOS == "windows" {
@@ -119,7 +59,7 @@ func main() {
 	if err != nil {
 		client := http.Client{Timeout: time.Second}
 		res, probeErr := client.Get(url + "takt-status")
-		if probeErr == nil && res.Header.Get("X-Takt") == "Berlin" && !*noOpen {
+		if probeErr == nil && res.Header.Get("X-Takt") == "2" && !*noOpen {
 			res.Body.Close()
 			openPage(url)
 			return
@@ -132,38 +72,14 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServer(http.FS(files)))
-	mux.HandleFunc("GET /api/", api)
-	mux.HandleFunc("GET /takt-status", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Takt", "Berlin") })
-	log.Println("Takt Berlin läuft unter", url)
+	cities := newCities(*dir)
+	mux.HandleFunc("GET /api/", cities.api)
+	mux.HandleFunc("GET /takt-status", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Takt", "2") })
+	log.Println("Takt läuft unter", url)
 	log.Println("Dieses Fenster zum Beenden schließen.")
-	go func() {
-		s := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-		log.Fatal(s.Serve(server))
-	}()
 	if !*noOpen {
-		openPage(url)
+		go openPage(url)
 	}
-	start := time.Now()
-	for {
-		n, err := loadData(*dir)
-		if err == nil {
-			network.Store(n)
-			log.Printf("%d Haltestellen, %d Fahrtenvarianten geladen in %.1f s", len(n.stations), len(n.trips), time.Since(start).Seconds())
-			break
-		}
-		log.Println("Fahrplan nicht verfügbar. Neuer Versuch in einer Minute.", err)
-		time.Sleep(time.Minute)
-	}
-	runtime.GC()
-	go func() {
-		for range time.Tick(24 * time.Hour) {
-			updated, err := download(*dir)
-			if err != nil {
-				log.Println("Fahrplan-Aktualisierung:", err)
-				continue
-			}
-			network.Store(updated)
-		}
-	}()
-	pollRealtime()
+	s := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	log.Fatal(s.Serve(server))
 }

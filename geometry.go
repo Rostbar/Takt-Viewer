@@ -15,7 +15,7 @@ func meters(a, b Point) float64 {
 }
 
 // localShape represents the shape in a planar coordinate system measured in
-// meters, sufficiently accurate for projecting stops onto segments in Berlin.
+// meters, sufficiently accurate for projecting stops onto local segments.
 type localShape struct {
 	points      []Point
 	distances   []float64

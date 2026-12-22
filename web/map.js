@@ -1,9 +1,9 @@
-import { $, modes, now, delay } from './ui.js'
+import { $, modes, now, delay, city } from './ui.js'
 
 const canvas=$('traffic')
 const ctx=canvas.getContext('2d')
 const root=$('map')
-const center=[52.5188,13.395]
+const center=city.center
 const compact=()=>window.innerWidth<=720
 const xy=p=>[p[1],p[0]]
 function padding(){
@@ -110,7 +110,7 @@ export async function initMap(click){
     if(!window.maplibregl || !document.createElement('canvas').getContext('webgl2')) leaflet()
     else await vector()
   } catch {leaflet()}
-  $('overview').onclick=()=>fitBounds([[52.337,13.085],[52.68,13.765]])
+  $('overview').onclick=()=>fitBounds(city.bounds)
   $('central').onclick=()=>mode==='all'?setCenter(center,14.2):refreshView()
   $('plus').onclick=()=>changeZoom(1)
   $('minus').onclick=()=>changeZoom(-1)

@@ -1,11 +1,27 @@
 let lang = localStorage.getItem('takt-lang') === 'en' ? 'en' : 'de'
 
+const requested = new URLSearchParams(location.search).get('city') || localStorage.getItem('takt-city')
+export const city = requested === 'hamburg'
+  ? {id:'hamburg', name:'Hamburg', center:[53.551,9.992], bounds:[[53.39,9.73],[53.75,10.32]]}
+  : {id:'berlin', name:'Berlin', center:[52.5188,13.395], bounds:[[52.337,13.085],[52.68,13.765]]}
+const picker = document.getElementById('city')
+picker.value = city.id
+picker.onchange = () => { location.search = '?city='+picker.value }
+localStorage.setItem('takt-city',city.id)
+if (!location.search) history.replaceState(null,'','?city='+city.id)
+window.addEventListener('pageshow',()=>{picker.value=city.id})
+document.getElementById('brand').href = '?city='+city.id
+document.getElementById('aboutTitle').textContent = 'Takt '+city.name
+for(const element of document.querySelectorAll('[data-city]')) element.hidden = element.dataset.city !== city.id
+
 export function tr(de,en) {
   return lang === 'en' ? en : de
 }
 
 function initLanguage() {
   document.documentElement.lang = lang
+  document.title = 'Takt '+city.name+tr(' · Live-Karte',' · Live map')
+  document.getElementById('map').setAttribute('aria-label',tr('Karte von ','Map of ')+city.name)
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue
@@ -40,11 +56,14 @@ export const modes = {
   bus: {name: 'Bus', color:'#8250bb'},
   u: {name:'U-Bahn', color:'#1260c9'},
   s: {name:'S-Bahn', color:'#078447'},
-  tram: {name:'Tram', color:'#d72c49'},
+  ...(city.id==='hamburg'
+    ? {ferry: {get name(){return tr('Fähre','Ferry')}, color:'#007e90'}}
+    : {tram: {name:'Tram', color:'#d72c49'}}),
   rail: {get name(){return tr('Regionalbahn','Regional rail')}, color:'#cf590c'}
 }
 
 const paths = {
+  ferry:'M4 17l-2-5 10-4 10 4-2 5M6 10V5h12v5M10 5V2h4v3m-2 3v9M2 20q2 2 5 0t5 0 5 0 5 0',
   up:'M6 15l6-6 6 6',
   right:'M9 6l6 6-6 6',
   close:'M6 6l12 12M6 18L18 6',

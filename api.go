@@ -14,30 +14,10 @@ import (
 )
 
 var berlin, _ = time.LoadLocation("Europe/Berlin")
-var realtime atomic.Pointer[Realtime]
-var network atomic.Pointer[Network]
 var lastRequest atomic.Int64
 
-func pollRealtime() {
-	tag := ""
-	for {
-		if time.Now().Unix()-lastRequest.Load() > 120 {
-			time.Sleep(3 * time.Second)
-			continue
-		}
-		data, next, err := fetchRealtime(tag)
-		if err != nil {
-			log.Println("Echtzeit:", err)
-		} else if data != nil {
-			realtime.Store(data)
-			tag = next
-		}
-		time.Sleep(25 * time.Second)
-	}
-}
-
-func currentFeed() *Realtime {
-	feed := realtime.Load()
+func (n *Network) currentFeed() *Realtime {
+	feed := n.realtime.Load()
 	if feed != nil && time.Since(time.Unix(feed.Timestamp, 0)) < 3*time.Minute {
 		return feed
 	}
@@ -213,17 +193,28 @@ func validIndex(value string, n int) int {
 	return i
 }
 
-func api(w http.ResponseWriter, req *http.Request) {
+func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 	lastRequest.Store(time.Now().Unix())
 	w.Header().Set("Cache-Control", "no-store")
-	net := network.Load()
+	q := req.URL.Query()
+	key := q.Get("city")
+	if key == "" {
+		key = "berlin"
+	}
+	city := cities[key]
+	if city == nil {
+		http.Error(w, "Unbekannte Stadt", http.StatusBadRequest)
+		return
+	}
+	city.lastRequest.Store(time.Now().Unix())
+	city.start.Do(func() { go city.run() })
+	net := city.network.Load()
 	if net == nil {
 		http.Error(w, "Fahrplan wird geladen", 503)
 		return
 	}
-	feed := currentFeed()
+	feed := net.currentFeed()
 	now := int(time.Now().Unix())
-	q := req.URL.Query()
 	var output any
 	switch req.URL.Path {
 	case "/api/stations":

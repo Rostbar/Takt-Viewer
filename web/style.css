@@ -23,9 +23,14 @@ h3{font-size:15px;font-weight:750;letter-spacing:-.3px}
 #panel{top:var(--space);left:var(--space);width:350px;border-radius:22px;max-height:calc(100dvh - var(--space)*2 - 22px);display:flex;flex-direction:column;z-index:4;overflow:hidden}
 header,#brand,nav,.groupTitle,.titleRow,.when{display:flex;align-items:center}
 header{padding:18px var(--pad) 16px;gap:4px}
-#brand{margin-right:auto;gap:10px;text-decoration:none}
+#brand{gap:7px;text-decoration:none}
 #brand strong{font-size:30px;font-weight:900;letter-spacing:-1.9px;line-height:1}
-#brand span{color:#565d65;letter-spacing:-.5px;font-weight:550;font-size:17px;margin:6px 0 0 -3px}
+.cityPicker{position:relative;margin-right:auto}
+#city{appearance:none;display:block;font:650 15px DM,Arial,sans-serif;letter-spacing:-.35px;padding:7px 23px 7px 8px;cursor:pointer;border:none;border-radius:10px;color:#444d5a;background:#f3f5f6}
+#city:hover{background:#e8ebee}
+#city:focus-visible{outline:3px solid #2369d5}
+.cityPicker i{position:absolute;right:5px;top:50%;transform:translateY(-50%) rotate(180deg);pointer-events:none}
+.cityPicker svg{width:16px;height:16px}
 .plain{height:31px;width:31px;border-radius:9px;color:#444d5a;flex:none}
 #lang{font-size:12px;font-weight:800;border:1px solid #e4e6e9;height:27px;width:35px;margin-right:2px}
 #collapse{margin-right:-6px}
@@ -100,7 +105,7 @@ input:placeholder-shown+.clear{display:none}
 #about button{margin-left:auto}
 #about p{margin-top:12px;color:#495260}
 #about #summary{background:#f4f6f8;font-weight:600;padding:12px;border-radius:10px;margin-bottom:15px}
-#sources{font-size:12px;border-top:1px solid var(--hair);padding-top:12px}
+#about .sources{font-size:12px;border-top:1px solid var(--hair);padding-top:12px}
 .message,.hint{padding:14px 0 20px;font-size:14px;color:var(--gray)}
 .hint{font-size:13px}
 .titleRow{gap:9px;margin:2px 0 17px}
@@ -164,7 +169,6 @@ small{display:block;font-weight:500;font-size:12px;color:var(--gray);margin-top:
   header{padding-block:12px;gap:7px}
   #brand strong{font-size:26px}
   #brand img{width:32px;height:32px}
-  #brand span{font-size:16px}
   #collapse svg{transform:rotate(180deg)}
   .collapsed #collapse svg{transform:none}
   .collapsed nav{display:flex;margin-bottom:12px}
@@ -185,5 +189,13 @@ small{display:block;font-weight:500;font-size:12px;color:var(--gray);margin-top:
   .suggestions{position:relative;max-height:25dvh;top:0;box-shadow:inset 0 0 0 1px var(--hair)}
   #panel[data-page="results"] #content,#panel[data-page="ride"] #content{min-height:125px}
 }
-@media(max-width:395px){#clock{display:none}#legend{font-size:10px}}
+@media(max-width:430px){#clock{display:none}#legend{font-size:10px}}
+@media(max-width:365px){
+  #panel header{gap:3px;padding-inline:12px}
+  #status,#legend{padding-inline:7px;gap:6px}
+  #brand{gap:5px}
+  #brand strong{font-size:23px}
+  #city{font-size:14px;padding-left:6px}
+}
+@media(max-width:335px){#brand img{display:none}#legend{font-size:9px}}
 

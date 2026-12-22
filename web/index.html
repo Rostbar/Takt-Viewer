@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffdf29">
-  <title data-en="Takt Berlin · Live map">Takt Berlin · Live-Karte</title>
+  <title>Takt · Live-Karte</title>
   <link rel="icon" href="logo.svg">
   <link rel="stylesheet" href="maplibre-gl.css">
   <link rel="stylesheet" href="leaflet.css">
@@ -15,12 +15,18 @@
 </head>
 <body>
   <main>
-    <div id="map" aria-label="Karte von Berlin" data-en-label="Map of Berlin"></div>
+    <div id="map" aria-label="Karte"></div>
     <canvas id="traffic" aria-hidden="true"></canvas>
     <div id="tip" hidden></div>
     <aside id="panel" class="card">
       <header>
-        <a id="brand" href="./" aria-label="Takt Berlin – Startansicht" data-en-label="Takt Berlin – Home"><img src="logo.svg" alt="" width="38" height="38"><strong>Takt</strong><span>Berlin</span></a>
+        <a id="brand" href="./" aria-label="Takt – Startansicht" data-en-label="Takt – Home"><img src="logo.svg" alt="" width="38" height="38"><strong>Takt</strong></a>
+        <label class="cityPicker">
+          <select id="city" aria-label="Stadt wechseln" data-en-label="Change city">
+            <option value="berlin">Berlin</option>
+            <option value="hamburg">Hamburg</option>
+          </select><i data-icon="up"></i>
+        </label>
         <button id="lang" type="button" class="plain" aria-label="Auf Englisch wechseln" title="Auf Englisch wechseln">EN</button>
         <button id="info" class="plain" aria-label="Über die Karte" title="Über die Karte" data-en-label="About the map" data-en-title="About the map" data-icon="info"></button>
         <button id="collapse" class="plain" aria-label="Verkleinern" data-en-label="Collapse panel" data-icon="up"></button>
@@ -35,8 +41,8 @@
       <span class="dot"></span><strong id="signal" data-en="Loading">Lädt</strong><span id="clock"></span>
     </button>
     <div id="mapButtons">
-      <button id="overview" class="card" title="Ganz Berlin" aria-label="Ganz Berlin" data-en-title="Show all Berlin" data-en-label="Show all Berlin" data-icon="expand"></button>
-      <button id="central" class="card" title="Zurück nach Mitte" aria-label="Zurück nach Mitte" data-en-title="Back to Mitte" data-en-label="Back to Mitte" data-icon="center"></button>
+      <button id="overview" class="card" title="Ganze Stadt" aria-label="Ganze Stadt" data-en-title="Show entire city" data-en-label="Show entire city" data-icon="expand"></button>
+      <button id="central" class="card" title="Zurück ins Zentrum" aria-label="Zurück ins Zentrum" data-en-title="Back to city centre" data-en-label="Back to city centre" data-icon="center"></button>
       <div class="card">
         <button id="plus" title="Vergrößern" aria-label="Vergrößern" data-en-title="Zoom in" data-en-label="Zoom in" data-icon="plus"></button>
         <button id="minus" title="Verkleinern" aria-label="Verkleinern" data-en-title="Zoom out" data-en-label="Zoom out" data-icon="minus"></button>
@@ -44,16 +50,21 @@
     </div>
     <div id="legend" class="card"><span data-en="With predictions"><b class="sample"></b>Mit Prognose</span><span data-en="Scheduled"><b class="sample plan"></b>Nach Fahrplan</span></div>
     <p id="notice" role="status" hidden></p>
-    <div id="credits"><a href="https://unternehmen.vbb.de/digitale-services/datensaetze" target="_blank" rel="noopener">VBB</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · <span id="vectorCredit"><a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · </span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
+    <div id="credits"><span data-city="hamburg" hidden><a href="https://suche.transparenz.hamburg.de/dataset?q=hvv+gtfs" target="_blank" rel="noopener">hvv</a> · <a href="https://www.govdata.de/dl-de/by-2-0" target="_blank" rel="noopener">dl-de/by-2-0</a> · <a href="https://gtfs.de/de/realtime/" target="_blank" rel="noopener">GTFS.DE</a></span><span data-city="berlin" hidden><a href="https://unternehmen.vbb.de/digitale-services/datensaetze" target="_blank" rel="noopener">VBB</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></span> · <span id="vectorCredit"><a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · </span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
   </main>
   <dialog id="about">
-    <header><img src="logo.svg" alt="" width="32" height="32"><h2>Takt Berlin</h2><button class="plain" aria-label="Schließen" data-en-label="Close" data-icon="close"></button></header>
+    <header><img src="logo.svg" alt="" width="32" height="32"><h2 id="aboutTitle">Takt</h2><button class="plain" aria-label="Schließen" data-en-label="Close" data-icon="close"></button></header>
     <p id="summary"></p>
     <h3 data-en="How are vehicle positions calculated?">Wie bewegen sich die Fahrzeuge?</h3>
-    <p data-en="We estimate positions along the route between departure and arrival. The map shows all active services in the loaded timetable that stop at least once in Berlin. Each entire journey is included, even outside the city.">Wir schätzen die Position entlang des Fahrwegs zwischen Abfahrt und Ankunft. Die Karte zeigt alle laufenden Fahrten aus dem geladenen Fahrplan mit mindestens einem Halt in Berlin. Gezählt wird die ganze Fahrt, auch außerhalb der Stadt.</p>
-    <p data-en="Coloured symbols use VBB predictions, while white symbols use the timetable. Reported cancellations are hidden. Missing updates, diversions and traffic can affect position estimates.">Farbige Symbole nutzen VBB-Prognosen, weiß gefüllte den Fahrplan. Gemeldete Ausfälle werden ausgeblendet. Bei fehlenden Meldungen, Umleitungen und im Stau kann die Schätzung abweichen.</p>
+    <p data-en="We estimate positions along the route between departure and arrival. The map shows all active services in the loaded timetable that stop at least once in the selected city. Each entire journey is included, even outside the city.">Wir schätzen die Position entlang des Fahrwegs zwischen Abfahrt und Ankunft. Die Karte zeigt alle laufenden Fahrten aus dem geladenen Fahrplan mit mindestens einem Halt in der gewählten Stadt. Gezählt wird die ganze Fahrt, auch außerhalb der Stadt.</p>
+    <p data-en="Filled symbols use predictions. White symbols use the timetable. Reported cancellations are hidden. Missing updates, diversions and traffic can affect position estimates.">Farbige Symbole nutzen Prognosen, weiß gefüllte den Fahrplan. Gemeldete Ausfälle werden ausgeblendet. Bei fehlenden Meldungen, Umleitungen und im Stau kann die Schätzung abweichen.</p>
     <p data-en="The route planner supports up to three transfers. Short walks are estimated using straight-line distances. Check transfers on site.">Der Routenplaner berücksichtigt bis zu drei Umstiege. Kurze Fußwege sind anhand der Luftlinie geschätzt. Prüfe Umstiege vor Ort.</p>
-    <p id="sources"><span data-en="Timetable and real-time data from">Fahrplan und Echtzeitdaten der</span> <a href="https://unternehmen.vbb.de/digitale-services/datensaetze" target="_blank" rel="noopener">Verkehrsverbund Berlin-Brandenburg GmbH (VBB)</a><span data-en=", adapted under">, bearbeitet unter</span> <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. <a href="https://production.gtfsrt.vbb.de/" target="_blank" rel="noopener" data-en="Service availability">Hinweise zur Verfügbarkeit</a></p>
+    <p data-city="hamburg" hidden data-en="In Hamburg, predictions are available for some S-Bahn and regional trains. Buses, U-Bahn trains and ferries follow scheduled times.">In Hamburg gibt es Prognosen für einen Teil der S-Bahnen und Regionalzüge. Busse, U-Bahnen und Fähren fahren auf der Karte nach Fahrplan.</p>
+    <p class="sources" data-city="hamburg" hidden>
+      <span data-en="Timetable adapted from">Bearbeiteter Fahrplan der</span> <a href="https://suche.transparenz.hamburg.de/dataset?q=hvv+gtfs" target="_blank" rel="noopener">Hamburger Verkehrsverbund GmbH</a> (<a href="https://www.govdata.de/dl-de/by-2-0" target="_blank" rel="noopener">dl-de/by-2-0</a>).
+      <span data-en="Rail trips matched using">Bahnfahrten zugeordnet mit</span> <a href="https://gtfs.de/de/feeds/de_rv/" target="_blank" rel="noopener">GTFS.DE / DELFI</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · <a href="https://gtfs.de/de/realtime/" target="_blank" rel="noopener" data-en="GTFS.DE predictions">Prognosen von GTFS.DE</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>).
+    </p>
+    <p class="sources" data-city="berlin" hidden><span data-en="Timetable and real-time data from">Fahrplan und Echtzeitdaten der</span> <a href="https://unternehmen.vbb.de/digitale-services/datensaetze" target="_blank" rel="noopener">Verkehrsverbund Berlin-Brandenburg GmbH (VBB)</a><span data-en=", adapted under">, bearbeitet unter</span> <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. <a href="https://production.gtfsrt.vbb.de/" target="_blank" rel="noopener" data-en="Service availability">Hinweise zur Verfügbarkeit</a></p>
   </dialog>
 </body>
 </html>

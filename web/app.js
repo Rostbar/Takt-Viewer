@@ -1,4 +1,4 @@
-import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration } from './ui.js'
+import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city } from './ui.js'
 import { initMap, updateMap, position } from './map.js'
 
 const panel=$('panel')
@@ -9,7 +9,7 @@ const mobile=()=>window.innerWidth<=720
 const stationName=id=>esc(stations[id].Name)
 const modeName=key=>modes[key].name
 const onRoute=()=>page==='plan'||page==='results'
-const statusText=()=>feedUpdated?'Live':tr('Fahrplan','Timetable')
+const statusText=()=>!feedUpdated?tr('Fahrplan','Timetable'):city.id==='hamburg'?tr('S + Regio live','Live rail'):'Live'
 let page='all', selection=null, selectedLine=null, showStops=true, stations=[], vehicles=[]
 let feedUpdated=0, lastSuccess=0, version='', requestID=0, noticeTimer, trips=[], selectedTrip=0
 let origin=null,destination=null,departure=''
@@ -27,7 +27,9 @@ function notice(msg) {
 }
 
 async function api(path) {
-  const res=await fetch('/api/'+path,{signal:AbortSignal.timeout(18000)})
+  const url=new URL('/api/'+path,location.origin)
+  url.searchParams.set('city',city.id)
+  const res=await fetch(url,{signal:AbortSignal.timeout(18000)})
   if(!res.ok){
     const err=new Error(String(res.status))
     err.status=res.status
@@ -67,7 +69,7 @@ function enter(next,value=null){
   compact(false)
   $('homeTab').classList.toggle('active',!onRoute())
   $('planTab').classList.toggle('active',onRoute())
-  $('central').title=$('central').ariaLabel=page==='all'?tr('Zurück nach Mitte','Back to Mitte'):tr('Ansicht zentrieren','Recenter view')
+  $('central').title=$('central').ariaLabel=page==='all'?tr('Zurück ins Zentrum','Back to city centre'):tr('Ansicht zentrieren','Recenter view')
   return requestID
 }
 
@@ -134,8 +136,8 @@ function search(inputId,choose,includeLines=false){
     if(includeLines) for(const v of running()) {
       if(normalize(v.Line).startsWith(q)) lines.set(v.Mode+v.Line,v)
     }
-    const matches=searchIndex.filter(s=>s.key.includes(q)||s.other.includes(q))
-    const score=s=>(s.key===q?1000:s.key.startsWith(q)?400:0)+s.Modes.length*25-s.key.length
+    const matches=searchIndex.filter(s=>s.key.includes(q)||s.other.includes(q)||s.alias.includes(q))
+    const score=s=>(s.key===q||s.alias===q?1000:s.key.startsWith(q)?400:0)+s.Modes.length*25-s.key.length
     matches.sort((a,b)=>score(b)-score(a))
     const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||a.Line.localeCompare(b.Line))
     items=[...lineItems.slice(0,4),...matches.slice(0,9)]
@@ -385,13 +387,16 @@ function tick(){
   if(page==='plan' && !departure && document.activeElement!==$('time')) setTime()
   if(page==='all' && $('total')) counts()
 }
-async function poll(){
+async function poll(remainingFastPolls=5){
   try{
     if(!stations.length){
       const data=await api('stations')
       version=data.Version
       stations=data.Stations
-      searchIndex=stations.map((s,id)=>({...s,id,key:normalize(s.Name.replace(/^(S\+U|U|S) /,'')),other:normalize(s.Name)}))
+      searchIndex=stations.map((s,id)=>{
+        const name=s.Name.replace(/^(S\+U|U|S) /,'').replace(/^Hamburg[-, ]+/, '')
+        return {...s,id,key:normalize(name),other:normalize(s.Name),alias:normalize(name.replace(/\bHbf\b/i,'Hauptbahnhof'))}
+      })
       home()
       if(mobile()) compact(true)
     }
@@ -411,7 +416,8 @@ async function poll(){
     if(page==='ride' && selection) await refreshRide(requestID,selection.ID)
     update()
     tick()
-    setTimeout(poll,20000)
+    if(!feedUpdated && remainingFastPolls>0) setTimeout(()=>poll(remainingFastPolls-1),3000)
+    else setTimeout(()=>poll(0),20000)
   } catch(e){
     if(e.status!==503){
       $('signal').textContent=tr('Offline','Offline')
