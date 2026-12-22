@@ -1,0 +1,433 @@
+import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration } from './ui.js'
+import { initMap, updateMap, position } from './map.js'
+
+const panel=$('panel')
+const content=$('content')
+const keys=Object.keys(modes)
+const filters=new Set(keys)
+const mobile=()=>window.innerWidth<=720
+const stationName=id=>esc(stations[id].Name)
+const modeName=key=>modes[key].name
+const onRoute=()=>page==='plan'||page==='results'
+const statusText=()=>feedUpdated?'Live':tr('Fahrplan','Timetable')
+let page='all', selection=null, selectedLine=null, showStops=true, stations=[], vehicles=[]
+let feedUpdated=0, lastSuccess=0, version='', requestID=0, noticeTimer, trips=[], selectedTrip=0
+let origin=null,destination=null,departure=''
+let searchIndex=[]
+const count=n=>n.toLocaleString(tr('de-DE','en-GB'))
+const titleRow=(text,action='back')=>`<div class="titleRow"><button class="plain" id="back" aria-label="${tr('Zurück','Back')}">${icon(action)}</button><h2>${text}</h2></div>`
+const queryInput=(id,placeholder,value='')=>`<div class="entry"><div class="field">${icon(id==='search'?'search':id==='start'?'center':'pin')}<input id="${id}" autocomplete="off" placeholder="${placeholder}" aria-label="${placeholder}" value="${esc(value)}"><button class="clear plain" aria-label="${tr('Löschen','Clear')}" type="button">${icon('close')}</button></div><div class="suggestions" hidden></div></div>`
+
+for(const el of document.querySelectorAll('[data-icon]')) el.innerHTML=icon(el.dataset.icon)
+function notice(msg) {
+  clearTimeout(noticeTimer)
+  $('notice').textContent=msg
+  $('notice').hidden=false
+  noticeTimer=setTimeout(()=>$('notice').hidden=true,5000)
+}
+
+async function api(path) {
+  const res=await fetch('/api/'+path,{signal:AbortSignal.timeout(18000)})
+  if(!res.ok){
+    const err=new Error(String(res.status))
+    err.status=res.status
+    throw err
+  }
+  return res.json()
+}
+
+function update(focus=false){
+  let mode=page, list=vehicles, route=[]
+  if(page==='ride') list=selection?[selection]:[]
+  if(page==='plan') {
+    selection={from:origin,to:destination}
+    list=[]
+  }
+  if(page==='line') list=lineRides()
+  if(page==='results'){
+    mode='plan'
+    list=[]
+    route=trips[selectedTrip].map(l=>({journey:l.Lines,from:l.From,to:l.To,
+      points:l.Lines?.Path||[stations[l.From].Point,stations[l.To].Point]}))
+  }
+  updateMap({mode,selection,filters,showStops,stations,vehicles:list,route},focus)
+}
+
+function compact(flag){
+  panel.classList.toggle('collapsed',flag)
+  $('collapse').setAttribute('aria-label',flag?tr('Öffnen','Expand panel'):tr('Verkleinern','Collapse panel'))
+}
+function enter(next,value=null){
+  page=next
+  selection=value
+  requestID++
+  panel.dataset.page=page
+  $('legend').hidden=page==='results'
+  content.scrollTop=0
+  compact(false)
+  $('homeTab').classList.toggle('active',!onRoute())
+  $('planTab').classList.toggle('active',onRoute())
+  $('central').title=$('central').ariaLabel=page==='all'?tr('Zurück nach Mitte','Back to Mitte'):tr('Ansicht zentrieren','Recenter view')
+  return requestID
+}
+
+function home(focus=false){
+  if(!stations.length) return
+  enter('all')
+  selectedLine=null
+  content.innerHTML=`
+    ${queryInput('search',tr('Linie oder Haltestelle suchen','Find a line or stop'))}
+    <section class="filterList">
+      <div class="groupTitle"><h3>${tr('Verkehrsmittel','Transport modes')}</h3><button class="link" id="toggleAll"></button></div>
+      ${keys.map(k=>`<button class="filter" role="switch" id="mode-${k}">${modeIcon(k)} <span>${modeName(k)}</span><b id="count-${k}"></b><i class="toggle"></i></button>`).join('')}
+      <button class="filter stations" id="stops" role="switch"><i class="stopIcon">${icon('stop')}</i><span>${tr('Haltestellen','Stops')}</span><i class="toggle"></i></button>
+    </section>
+    <button class="footnote" id="details">${icon('info')}<span id="total"></span>${icon('right')}</button>`
+  search('search',id=>showStation(id),true)
+  $('toggleAll').onclick=()=>{
+    if(filters.size===keys.length) filters.clear()
+    else keys.forEach(k=>filters.add(k))
+    syncFilters()
+  }
+  keys.forEach(k=>$('mode-'+k).onclick=()=>{
+    if(filters.has(k)) filters.delete(k)
+    else filters.add(k)
+    syncFilters()
+  })
+  $('stops').onclick=()=>{
+    showStops=!showStops
+    syncFilters()
+  }
+  $('details').onclick=showInfo
+  syncFilters()
+  update(focus)
+}
+function running(){
+  const time=now()
+  return vehicles.filter(v=>v.Start<=time && time<v.Stops.at(-1).Arr)
+}
+function syncFilters(){
+  $('toggleAll').textContent=filters.size===keys.length?tr('Alle aus','Hide all'):tr('Alle an','Show all')
+  for(const key of keys) $('mode-'+key).setAttribute('aria-checked',filters.has(key))
+  $('stops').setAttribute('aria-checked',showStops)
+  counts()
+  update()
+}
+function counts(){
+  const live=running()
+  for(const key of keys) $('count-'+key).textContent=count(live.filter(v=>v.Mode===key).length)
+  const n=live.filter(v=>filters.has(v.Mode)).length
+  $('total').textContent=count(n)+' '+tr('Fahrten · Positionen geschätzt','trips · Estimated positions')
+}
+
+function search(inputId,choose,includeLines=false){
+  const field=$(inputId), wrap=field.closest('.entry')
+  const box=wrap.querySelector('.suggestions')
+  const clear=wrap.querySelector('.clear')
+  let marked=0,items=[]
+  const render=()=>{
+    const q=normalize(field.value)
+    marked=0
+    box.hidden=!q
+    if(!q) return
+    const lines=new Map()
+    if(includeLines) for(const v of running()) {
+      if(normalize(v.Line).startsWith(q)) lines.set(v.Mode+v.Line,v)
+    }
+    const matches=searchIndex.filter(s=>s.key.includes(q)||s.other.includes(q))
+    const score=s=>(s.key===q?1000:s.key.startsWith(q)?400:0)+s.Modes.length*25-s.key.length
+    matches.sort((a,b)=>score(b)-score(a))
+    const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||a.Line.localeCompare(b.Line))
+    items=[...lineItems.slice(0,4),...matches.slice(0,9)]
+    box.innerHTML=items.map((s,i)=>`<button type="button" class="suggest ${i===0?'marked':''}">
+      ${s.Line?badge(s):icon('pin')}<span>${s.Line?modeName(s.Mode)+' '+esc(s.Line):esc(s.Name)}</span>
+      ${s.Modes?s.Modes.map(k=>`<i style="background:${modes[k].color}"></i>`).join(''):icon('right')}</button>`).join('')||
+      `<p class="message">${tr('Keine Treffer','No matches')}</p>`
+    Array.from(box.querySelectorAll('button')).forEach((el,i)=>el.onclick=()=>pick(i))
+  }
+  function pick(i){
+    const s=items[i]
+    if(!s) return
+    box.hidden=true
+    field.value=s.Name||s.Line
+    if(s.Line) showLine(s)
+    else choose(s.id)
+    field.blur()
+  }
+  field.onfocus=()=>{field.select();render()}
+  field.oninput=()=>{if(!includeLines) choose(null);render()}
+  clear.onclick=()=>{
+    field.value=''
+    if(!includeLines) choose(null)
+    field.focus()
+    render()
+  }
+  wrap.onfocusout=e=>{if(!wrap.contains(e.relatedTarget)) box.hidden=true}
+  field.onkeydown=e=>{
+    if(e.key==='Escape'){box.hidden=true;field.blur();e.stopPropagation()}
+    if(box.hidden || !items.length) return
+    if(e.key==='Enter'){e.preventDefault();pick(marked)}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault()
+      box.children[marked].classList.remove('marked')
+      marked=(marked+(e.key==='ArrowDown'?1:-1)+items.length)%items.length
+      box.children[marked].classList.add('marked')
+      box.children[marked].scrollIntoView({block:'nearest'})
+    }
+  }
+}
+
+function lineRides(){
+  return running().filter(v=>v.Mode===selectedLine.Mode && v.Line===selectedLine.Line)
+}
+function showLine(v){
+  enter('line')
+  selectedLine=v
+  content.innerHTML=titleRow(modeName(v.Mode)+' '+esc(v.Line))+'<div id="rows"></div>'
+  $('back').onclick=()=>home(true)
+  lineRows()
+  update(true)
+}
+function lineRows(){
+  const list=lineRides()
+  $('rows').innerHTML=list.map(v=>{
+    const pos=position(v,now())
+    if(!pos) return ''
+    return `<button class="departure" data-ride="${esc(v.ID)}">${badge(v)}<span>${esc(v.Head)}<small>${stationName(pos.next.Station)}</small></span><b>${clock(pos.next.Arr)}<small>${prediction(pos.next)}</small></b></button>`
+  }).join('')||`<p class="message">${tr('Keine laufenden Fahrten','No active trips')}</p>`
+  bindRides()
+}
+function bindRides(){
+  content.querySelectorAll('[data-ride]').forEach(b=>b.onclick=()=>showRide(b.dataset.ride))
+}
+
+async function showStation(id,focus=true){
+  const token=enter('station',id)
+  selectedLine=null
+  content.innerHTML=titleRow(stationName(id))+`<div class="actions"><button id="asFrom">${icon('center')}${tr('Als Start','Start here')}</button><button id="asTo">${icon('pin')}${tr('Als Ziel','End here')}</button></div>
+    <h3 class="sub">${tr('Nächste Abfahrten','Next departures')}</h3><div id="rows"><p class="message">…</p></div>`
+  $('back').onclick=()=>home()
+  $('asFrom').onclick=()=>{origin=id;if(destination===id)destination=null;planner()}
+  $('asTo').onclick=()=>{destination=id;if(origin===id)origin=null;planner()}
+  update(focus)
+  await refreshStation(token,id)
+}
+async function refreshStation(token,id){
+  try{
+    const deps=await api('departures?station='+id)
+    if(token!==requestID) return
+    $('rows').innerHTML=deps.map(d=>`<button class="departure" data-ride="${esc(d.ID)}">${badge(d)}<span>${esc(d.Head)}</span><b>${clock(d.Dep)}<small>${prediction(d)}</small></b></button>`).join('')||
+      `<p class="message">${tr('Keine Abfahrten in den nächsten zwei Stunden.','No departures in the next two hours.')}</p>`
+    bindRides()
+  }catch{if(token===requestID) $('rows').textContent=tr('Abfahrten nicht verfügbar.','Departures unavailable.')}
+}
+
+async function showRide(id){
+  const token=enter('ride')
+  content.innerHTML=`<p class="message">${tr('Fahrt wird geladen …','Loading trip …')}</p>`
+  update()
+  await refreshRide(token,id,true)
+}
+async function refreshRide(token,id,focus=false){
+  try{
+    const v=await api('ride?id='+encodeURIComponent(id))
+    if(token!==requestID) return
+    selection=v
+    const scroll=content.scrollTop
+    content.innerHTML=titleRow(`${badge(v)} ${esc(v.Head)}`,'close')+
+      `<div class="next" id="next"></div>
+      <div class="groupTitle"><h3>${tr('Fahrtverlauf','Trip stops')}</h3><span>${v.Stops.length} ${tr('Halte','stops')}</span></div>
+      <div class="timeline" style="--line:${modes[v.Mode].color}">
+      ${v.Stops.map((s,i)=>`<button class="call" title="${tr('Abfahrten anzeigen','Show departures')}" data-i="${i}">
+        <time>${clock(i===v.Stops.length-1?s.Arr:s.Dep)}</time><i></i><span>${stationName(s.Station)}</span><small>${prediction(s)}</small></button>`).join('')}</div>`
+    $('back').onclick=()=>selectedLine?showLine(selectedLine):home(true)
+    content.querySelectorAll('.call').forEach(el=>el.onclick=()=>showStation(v.Stops[el.dataset.i].Station))
+    rideProgress()
+    content.scrollTop=scroll
+    update(focus)
+  }catch(e){
+    if(token!==requestID) return
+    if(!focus && e.status!==404) return
+    home(true)
+    notice(tr('Fahrt entfällt oder ist nicht verfügbar.','Trip cancelled or unavailable.'))
+  }
+}
+function rideProgress(){
+  const v=selection
+  const p=position(v,now())
+  const pending=now()<v.Stops[0].Dep
+  const current=p?(p.waiting?p.i-1:p.i):pending?0:v.Stops.length-1
+  const s=v.Stops[current]
+  const label=p?(p.waiting?tr('Am Halt','At stop'):tr('Nächster Halt','Next stop')):pending?tr('Abfahrt','Departure'):tr('Angekommen','Arrived')
+  $('next').innerHTML=`<small>${label}</small><div><strong>${stationName(s.Station)}</strong><b>${clock(p?.waiting||pending?s.Dep:s.Arr)}</b></div><small>${prediction(s)} · ${tr('Position geschätzt','Estimated position')}</small>`
+  content.querySelectorAll('.call').forEach((el,i)=>{
+    el.classList.toggle('past',i<current)
+    el.classList.toggle('current',i===current)
+  })
+}
+
+function planner(){
+  if(!stations.length) return
+  enter('plan')
+  selectedLine=null
+  content.innerHTML=`<form id="planner">
+    <div class="endpoints"><div>
+      ${queryInput('start',tr('Start wählen','Choose origin'),stations[origin]?.Name)}
+      ${queryInput('end',tr('Ziel wählen','Choose destination'),stations[destination]?.Name)}
+    </div><button id="swap" class="plain" type="button" title="${tr('Start und Ziel tauschen','Swap stops')}">${icon('swap')}</button></div>
+    <div class="when"><label for="time">${icon('clock')}${tr('Abfahrt','Depart')}</label>
+    <button type="button" class="link" id="now">${tr('Jetzt','Now')}</button></div>
+    <input id="time" type="datetime-local" value="${departure}">
+    <button class="primary" type="submit">${tr('Verbindung suchen','Find routes')}${icon('arrow')}</button>
+    <p class="hint" id="hint">${tr('Wähle die Haltestellen über die Suche oder auf der Karte.','Choose stops using the search fields or the map.')}</p>
+    </form>`
+  search('start',id=>{origin=id;update()})
+  search('end',id=>{destination=id;update()})
+  $('swap').onclick=()=>{[origin,destination]=[destination,origin];planner()}
+  $('time').oninput=e=>{departure=e.target.value}
+  $('now').onclick=()=>{departure='';setTime()}
+  if(!departure) setTime()
+  $('planner').onsubmit=async e=>{
+    e.preventDefault()
+    if(origin===null||destination===null||origin===destination){
+      $('hint').textContent=tr('Wähle zwei verschiedene Haltestellen aus den Vorschlägen.','Select two different stops from the suggestions.')
+      return
+    }
+    const token=++requestID
+    $('hint').textContent=tr('Suche läuft …','Searching …')
+    try{
+      const data=await api(`plan?from=${origin}&to=${destination}&at=${encodeURIComponent(departure)}`)
+      if(token!==requestID) return
+      if(!data.length){
+        $('hint').textContent=tr('Keine Verbindung im Suchzeitraum. Versuche eine andere Abfahrtszeit.','No connection found. Try a different departure time.')
+        return
+      }
+      trips=data
+      results(0)
+    } catch {if(token===requestID) $('hint').textContent=tr('Suche fehlgeschlagen. Bitte erneut versuchen.','Search failed. Please try again.')}
+  }
+  update()
+}
+function setTime(){
+  const berlinTime=new Intl.DateTimeFormat('sv-SE',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Berlin'})
+  $('time').value=berlinTime.format(new Date()).replace(' ','T')
+}
+function results(index){
+  enter('results')
+  selectedTrip=index
+  const path=trips[index]
+  content.innerHTML=titleRow(tr('Verbindungen','Journeys'))+
+    `<div class="choices">${trips.map((legs,i)=>`<button class="choice ${i===index?'chosen':''}" data-index="${i}">
+    <div><strong>${clock(legs[0].Dep)} → ${clock(legs.at(-1).Arr)}</strong><b>${duration(legs[0].Dep,legs.at(-1).Arr)}</b></div>
+    <div class="steps">${legs.map(l=>l.Lines?badge(l.Lines):icon('walk')).join(icon('right'))}</div></button>`).join('')}</div>
+    <h3 class="sub">${tr('Deine Route','Your route')}</h3>
+    ${path.map(l=>`<div class="part">
+      <b>${l.Lines?badge(l.Lines):icon('walk')}</b>
+      <span><strong>${l.Lines?esc(l.Lines.Head):tr('Zu Fuß · geschätzt','Walk · estimated')}</strong>
+      <small>${clock(l.Dep)} &nbsp; ${stationName(l.From)}</small>
+      <small>${clock(l.Arr)} &nbsp; ${stationName(l.To)}</small>
+      <small>${duration(l.Dep,l.Arr)} ${l.Lines?' · '+prediction(l.Lines.Stops[0]):''}</small></span>
+    </div>`).join('')}`
+  $('back').onclick=planner
+  content.querySelectorAll('.choice').forEach(b=>b.onclick=()=>results(Number(b.dataset.index)))
+  update(true)
+}
+
+function clickMap(item){
+  if(page==='plan' && !item.ride) {
+    if(origin===null || destination!==null){origin=item.id;destination=null}
+    else destination=item.id
+    planner()
+    return
+  }
+  if(item.ride) {
+    if(page!=='ride') showRide(item.ride.ID)
+  } else showStation(item.id)
+}
+
+function showInfo(){
+  const active=running()
+  const n=active.filter(v=>position(v,now())?.next.Live).length
+  const stamp=feedUpdated?clock(feedUpdated,true):'–'
+  $('summary').textContent=tr(
+    `${count(n)} von ${count(active.length)} laufenden Fahrten mit Prognose. Echtzeitstand ${stamp} · Fahrplan vom ${version}.`,
+    `${count(n)} of ${count(active.length)} active trips have predictions. Feed updated at ${stamp} · Timetable dated ${version}.`)
+  $('about').showModal()
+}
+$('about').querySelector('button').onclick=()=>$('about').close()
+$('info').onclick=showInfo
+$('status').onclick=showInfo
+$('brand').onclick=e=>{e.preventDefault();home(true)}
+$('homeTab').onclick=()=>home(onRoute()||page==='ride'||page==='line')
+$('planTab').onclick=planner
+$('collapse').onclick=()=>compact(!panel.classList.contains('collapsed'))
+window.addEventListener('takt-language',()=>{
+  const collapsed=panel.classList.contains('collapsed')
+  const scroll=content.scrollTop
+  if(page==='plan') planner()
+  else if(page==='results') results(selectedTrip)
+  else if(page==='line') showLine(selectedLine)
+  else if(page==='station') showStation(selection,false)
+  else if(page==='ride' && selection) refreshRide(++requestID,selection.ID)
+  else if(page==='all') home()
+  compact(collapsed)
+  content.scrollTop=scroll
+  if(lastSuccess) $('signal').textContent=statusText()
+})
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape' || $('about').open) return
+  if(page==='results') planner()
+  else if(page!=='all') home(page!=='station')
+})
+function tick(){
+  $('clock').textContent=clock(now(),true)
+  if(page==='ride' && selection) rideProgress()
+  if(page==='plan' && !departure && document.activeElement!==$('time')) setTime()
+  if(page==='all' && $('total')) counts()
+}
+async function poll(){
+  try{
+    if(!stations.length){
+      const data=await api('stations')
+      version=data.Version
+      stations=data.Stations
+      searchIndex=stations.map((s,id)=>({...s,id,key:normalize(s.Name.replace(/^(S\+U|U|S) /,'')),other:normalize(s.Name)}))
+      home()
+      if(mobile()) compact(true)
+    }
+    const data=await api('live')
+    if(data.Version!==version) {
+      // Station indices are specific to a timetable release.
+      location.reload()
+      return
+    }
+    vehicles=data.Vehicles
+    feedUpdated=data.Updated
+    lastSuccess=now()
+    $('signal').textContent=statusText()
+    $('status').classList.toggle('online',Boolean(feedUpdated))
+    if(page==='station') await refreshStation(requestID,selection)
+    if(page==='line') lineRows()
+    if(page==='ride' && selection) await refreshRide(requestID,selection.ID)
+    update()
+    tick()
+    setTimeout(poll,20000)
+  } catch(e){
+    if(e.status!==503){
+      $('signal').textContent=tr('Offline','Offline')
+      $('status').classList.remove('online')
+      if(now()-lastSuccess>60) {
+        vehicles=[]
+        feedUpdated=0
+        update()
+      }
+      if(!stations.length) content.innerHTML=`<p class="message">${tr('Verbindung unterbrochen. Neuer Versuch …','Connection lost. Retrying …')}</p>`
+    }
+    setTimeout(poll,2500)
+  }
+}
+initMap(clickMap)
+tick()
+setInterval(tick,1000)
+poll()
+
