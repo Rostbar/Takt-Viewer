@@ -1,25 +1,34 @@
-import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city, cities, chooseCity } from './ui.js'
+import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city, networks, chooseCity } from './ui.js'
 import { initMap, updateMap, position, focusCity, updatePins } from './map.js'
 
 const panel=$('panel')
 const content=$('content')
 const keys=Object.keys(modes)
-const filters=new Set(keys)
+const cityFilters=new Set(keys)
+const filtersForView=()=>city.id==='ice'?new Set(['ice']):cityFilters
+let filters=filtersForView()
 const mobile=()=>window.innerWidth<=720
 const stationName=id=>esc(stations[id].Name)
 const modeName=key=>modes[key].name
+const iceOnly=()=>filters.size===1 && filters.has('ice')
+const iceBoard=id=>iceOnly() && stations[id].Modes.includes('ice')
 const onRoute=()=>page==='plan'||page==='results'
-const regionNames=Object.values(cities)
+const regionNames=Object.values(networks)
 const rideRegion=v=>v.ID.split('/',1)[0]
-const regionLabel=v=>cities[v.Region||rideRegion(v)]?.name||''
-const statusText=()=>{
-  const ready=Object.keys(feeds).length
-  if(ready<regionNames.length) return tr('Netze ','Networks ')+ready+'/'+regionNames.length
-  return feedUpdated?'Live':tr('Fahrplan','Timetable')
+const regionLabel=v=>networks[v.Region||rideRegion(v)]?.name||''
+const lineLabel=v=>v.Mode==='ice'?esc(v.Line):modeName(v.Mode)+' '+esc(v.Line)
+function syncStatus(){
+  if(!lastSuccess || now()-lastSuccess>60) return
+  const visible=iceOnly()?[networks.ice]:regionNames
+  const ready=visible.filter(a=>feeds[a.id]).length
+  const live=visible.some(a=>feeds[a.id]?.Updated)
+  $('signal').textContent=ready<visible.length?tr('Netze ','Networks ')+ready+'/'+visible.length:
+    live?'Live':tr('Fahrplan','Timetable')
+  $('status').classList.toggle('online',live)
 }
 let feeds={}
 let page='all', selection=null, selectedLine=null, showStops=true, stations=[], vehicles=[]
-let feedUpdated=0, lastSuccess=0, version='', requestID=0, noticeTimer, trips=[], selectedTrip=0
+let lastSuccess=0, version='', requestID=0, noticeTimer, trips=[], selectedTrip=0
 let origin=null,destination=null,departure=''
 let searchIndex=[]
 const count=n=>n.toLocaleString(tr('de-DE','en-GB'))
@@ -122,6 +131,7 @@ function syncFilters(){
   for(const key of keys) $('mode-'+key).setAttribute('aria-checked',filters.has(key))
   $('stops').setAttribute('aria-checked',showStops)
   counts()
+  syncStatus()
   update()
 }
 function counts(){
@@ -145,13 +155,17 @@ function search(inputId,choose,includeLines=false){
     if(includeLines) for(const v of running()) {
       if(normalize(v.Line).startsWith(q)) lines.set(rideRegion(v)+'/'+v.Mode+'/'+v.Line,v)
     }
-    const matches=searchIndex.filter(s=>s.key.includes(q)||s.other.includes(q)||s.alias.includes(q)||s.abbr.includes(q))
-    const score=s=>(s.key===q||s.alias===q||s.abbr===q||s.other===q?1000:s.key.startsWith(q)?400:0)+(s.Region===city.id?100:0)+s.Modes.length*25-s.key.length
+    const matches=searchIndex.filter(s=>s.names.some(name=>name.includes(q)))
+    const score=s=>{
+      const local=city.id==='ice'?s.Modes.includes('ice'):s.Region===city.id
+      const match=s.names.includes(q)?1000:s.names[0].startsWith(q)?400:0
+      return match+(local?100:0)+s.Modes.length*25-s.names[0].length
+    }
     matches.sort((a,b)=>score(b)-score(a))
     const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||Number(rideRegion(b)===city.id)-Number(rideRegion(a)===city.id)||a.Line.localeCompare(b.Line))
     items=[...lineItems.slice(0,4),...matches.slice(0,9)]
     box.innerHTML=items.map((s,i)=>`<button type="button" class="suggest ${i===0?'marked':''}">
-      ${s.Line?badge(s):icon('pin')}<span>${s.Line?modeName(s.Mode)+' '+esc(s.Line):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
+      ${s.Line?badge(s):icon('pin')}<span>${s.Mode==='ice'?tr('Fernverkehr','High-speed rail'):s.Line?lineLabel(s):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
       ${s.Modes?s.Modes.map(k=>`<i style="background:${modes[k].color}"></i>`).join(''):icon('right')}</button>`).join('')||
       `<p class="message">${tr('Keine Treffer','No matches')}</p>`
     Array.from(box.querySelectorAll('button')).forEach((el,i)=>el.onclick=()=>pick(i))
@@ -194,7 +208,7 @@ function lineRides(){
 function showLine(v){
   enter('line')
   selectedLine=v
-  content.innerHTML=titleRow(modeName(v.Mode)+' '+esc(v.Line)+' · '+regionLabel(v))+'<div id="rows"></div>'
+  content.innerHTML=titleRow(lineLabel(v)+' · '+regionLabel(v))+'<div id="rows"></div>'
   $('back').onclick=()=>home(true)
   lineRows()
   update(true)
@@ -216,7 +230,7 @@ async function showStation(id,focus=true){
   const token=enter('station',id)
   selectedLine=null
   content.innerHTML=titleRow(stationName(id))+`<div class="actions"><button id="asFrom">${icon('center')}${tr('Als Start','Start here')}</button><button id="asTo">${icon('pin')}${tr('Als Ziel','End here')}</button></div>
-    <h3 class="sub">${tr('Nächste Abfahrten','Next departures')}</h3><div id="rows"><p class="message">…</p></div>`
+    <h3 class="sub">${iceBoard(id)?tr('ICE-Abfahrten','ICE departures'):tr('Nächste Abfahrten','Next departures')}</h3><div id="rows"><p class="message">…</p></div>`
   $('back').onclick=()=>home()
   $('asFrom').onclick=()=>{origin=id;if(destination===id)destination=null;planner()}
   $('asTo').onclick=()=>{destination=id;if(origin===id)origin=null;planner()}
@@ -225,7 +239,7 @@ async function showStation(id,focus=true){
 }
 async function refreshStation(token,id){
   try{
-    const deps=await api('departures?station='+id)
+    const deps=await api('departures?station='+id+(iceBoard(id)?'&mode=ice':''))
     if(token!==requestID) return
     $('rows').innerHTML=deps.map(d=>`<button class="departure" data-ride="${esc(d.ID)}">${badge(d)}<span>${esc(d.Head)}</span><b>${clock(d.Dep)}<small>${prediction(d)}</small></b></button>`).join('')||
       `<p class="message">${tr('Keine Abfahrten in den nächsten zwei Stunden.','No departures in the next two hours.')}</p>`
@@ -270,7 +284,9 @@ function rideProgress(){
   const current=p?(p.waiting?p.i-1:p.i):pending?0:v.Stops.length-1
   const s=v.Stops[current]
   const label=p?(p.waiting?tr('Am Halt','At stop'):tr('Nächster Halt','Next stop')):pending?tr('Abfahrt','Departure'):tr('Angekommen','Arrived')
-  $('next').innerHTML=`<small>${label}</small><div><strong>${stationName(s.Station)}</strong><b>${clock(p?.waiting||pending?s.Dep:s.Arr)}</b></div><small>${prediction(s)} · ${tr('Position geschätzt','Estimated position')}</small>`
+  const straight=v.Mode==='ice' && p && !p.waiting && s.Index-v.Stops[current-1].Index===1
+  const estimate=straight?tr('Luftlinie · geschätzt','Straight-line estimate'):tr('Position geschätzt','Estimated position')
+  $('next').innerHTML=`<small>${label}</small><div><strong>${stationName(s.Station)}</strong><b>${clock(p?.waiting||pending?s.Dep:s.Arr)}</b></div><small>${prediction(s)} · ${estimate}</small>`
   content.querySelectorAll('.call').forEach((el,i)=>{
     el.classList.toggle('past',i<current)
     el.classList.toggle('current',i===current)
@@ -362,7 +378,7 @@ function showInfo(){
     const f=feeds[area.id]
     const list=active.filter(v=>rideRegion(v)===area.id)
     const n=list.filter(v=>position(v,now())?.next.Live).length
-    const title='<strong>'+area.name+'</strong>'
+    const title='<strong>'+(area.id==='ice'?'ICE · ':'')+area.name+'</strong>'
     if(!f) return title+'<small>'+tr('Fahrplan wird geladen …','Loading timetable …')+'</small>'
     const stamp=f.Updated?clock(f.Updated,true):'–'
     const status=tr(
@@ -374,7 +390,11 @@ function showInfo(){
 }
 function jump(id){
   chooseCity(id)
+  // Keep the user's local filters intact while exploring the ICE network.
+  filters=filtersForView()
   if(page!=='plan') home()
+  else update()
+  syncStatus()
   if(mobile()) compact(true)
   focusCity()
 }
@@ -397,7 +417,7 @@ window.addEventListener('takt-language',()=>{
   else if(page==='all') home()
   compact(collapsed)
   content.scrollTop=scroll
-  if(lastSuccess) $('signal').textContent=statusText()
+  syncStatus()
 })
 function back(){
   if($('about').open) $('about').close()
@@ -438,19 +458,18 @@ async function poll(remainingFastPolls=5){
       searchIndex=stations.map((s,id)=>{
         const full=s.Name.replace(/^(S\+U|U|S) /,'')
         const name=full.replace(/^(Hamburg|Bremen|Berlin)[-, ]+/,'')
-        return {...s,id,key:normalize(name),other:normalize(s.Name),
-          alias:normalize(name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof')),
-          abbr:normalize(full.replace(/\(Oldb\)/gi,'').replace(/Hauptbahnhof/i,'Hbf'))}
+        const short=full.replace(/\(Oldb\)/gi,'')
+        const names=[name,s.Name,name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof'),
+          short.replace(/Hbf\b/i,'Hauptbahnhof'),short.replace(/Hauptbahnhof/i,'Hbf')]
+        return {...s,id,names:names.map(normalize)}
       })
       home()
       if(first?mobile():collapsed) compact(true)
     }
     feeds=data.Feeds
     vehicles=data.Vehicles
-    feedUpdated=data.Updated
     lastSuccess=now()
-    $('signal').textContent=statusText()
-    $('status').classList.toggle('online',Boolean(feedUpdated))
+    syncStatus()
     if(page==='station') await refreshStation(requestID,selection)
     if(page==='line') lineRows()
     if(page==='ride' && selection) await refreshRide(requestID,selection.ID)
@@ -468,7 +487,7 @@ async function poll(remainingFastPolls=5){
       $('status').classList.remove('online')
       if(now()-lastSuccess>60) {
         vehicles=[]
-        feedUpdated=0
+        feeds={}
         update()
       }
       if(!stations.length) content.innerHTML=`<p class="message">${tr('Verbindung unterbrochen. Neuer Versuch …','Connection lost. Retrying …')}</p>`

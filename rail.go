@@ -37,7 +37,15 @@ func bremenRailStop(p *Platform) bool {
 	return false
 }
 
-func loadRail(path string) (*RailIndex, error) {
+type railTimetable struct {
+	trips             map[string]*Trip
+	hamburg           map[string]bool
+	version, revision string
+}
+
+// Both national rail archives omit headsigns and shapes. For long-distance
+// service retain only ICE routes, including their cross-border stops.
+func readRail(path string, ice bool) (*railTimetable, error) {
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, err
@@ -52,10 +60,14 @@ func loadRail(path string) (*RailIndex, error) {
 		return nil, err
 	}
 
-	// The free regional feed omits headsigns and shapes.
 	routes := map[string]Route{}
 	err = a.read("routes", "route_id route_short_name", func(r []string) {
-		if r[1] != "" {
+		if ice {
+			line := strings.Join(strings.Fields(r[1]), " ")
+			if line == "ICE" || strings.HasPrefix(line, "ICE ") {
+				routes[r[0]] = Route{id: r[0], line: line, mode: "ice"}
+			}
+		} else if r[1] != "" {
 			line := strings.ReplaceAll(r[1], " ", "")
 			mode := "rail"
 			if strings.HasPrefix(line, "RS") {
@@ -85,11 +97,28 @@ func loadRail(path string) (*RailIndex, error) {
 		return nil, err
 	}
 
+	if ice {
+		for _, p := range stops {
+			// Use interchange names, not platform numbers. Most non-local
+			// parent names add tariff-zone prefixes, so keep the rail name there.
+			if p.id == p.group {
+				continue
+			}
+			if parent := stops[p.group]; parent != nil {
+				if strings.Contains(parent.name, "(Berlin)") || strings.HasPrefix(parent.name, "S+U Berlin ") || strings.HasPrefix(parent.name, "Hamburg, ") {
+					p.name = strings.TrimPrefix(parent.name, "Hamburg, ")
+				}
+			}
+			name, _, _ := strings.Cut(p.name, " Gl.")
+			p.name = cleanName(name)
+		}
+	}
+
 	// Index local IDs first so only their complete stop sequences (including
 	// calls outside both regions) are held in memory. Row order is unspecified.
 	local := map[string]*Trip{}
 	err = a.read("stop_times", "trip_id stop_id", func(r []string) {
-		if p := stops[r[1]]; p != nil && (p.inCity || hamburg[r[1]]) {
+		if p := stops[r[1]]; p != nil && (ice || p.inCity || hamburg[r[1]]) {
 			local[r[0]] = nil
 		}
 	})
@@ -126,11 +155,40 @@ func loadRail(path string) (*RailIndex, error) {
 	}
 	maps.DeleteFunc(local, func(_ string, t *Trip) bool { return t == nil || len(t.times) < 2 })
 	if len(local) == 0 {
-		return nil, fmt.Errorf("keine passenden Bahnfahrten im Regionalfahrplan")
+		return nil, fmt.Errorf("keine passenden Bahnfahrten im Fahrplan")
 	}
+	for _, t := range local {
+		slices.SortFunc(t.times, func(a, b Timing) int { return int(a.seq) - int(b.seq) })
+		t.head = t.times[len(t.times)-1].stop.name
+	}
+	modified := a["trips.txt"].Modified
+	// The compressed archive often has unset modification timestamps.
+	if a["feed_info.txt"] != nil {
+		_ = a.read("feed_info", "feed_version", func(row []string) {
+			version := row[0]
+			if len(version) >= 8 {
+				if day, err := time.Parse("20060102", version[len(version)-8:]); err == nil {
+					modified = day
+				}
+			}
+		})
+	}
+	version := "–"
+	if modified.Year() >= 2000 {
+		version = modified.Format("02.01.2006")
+	}
+	return &railTimetable{trips: local, hamburg: hamburg, version: version,
+		revision: fmt.Sprintf("%x-%x-%x", a["trips.txt"].CRC32, a["stop_times.txt"].CRC32, a["stops.txt"].CRC32)}, nil
+}
+
+func loadRail(path string) (*RailIndex, error) {
+	table, err := readRail(path, false)
+	if err != nil {
+		return nil, err
+	}
+	local, hamburg := table.trips, table.hamburg
 	bremen := map[string]*Trip{}
 	for id, t := range local {
-		slices.SortFunc(t.times, func(a, b Timing) int { return int(a.seq) - int(b.seq) })
 		// RE4/RB41 services reaching Hamburg already have shapes in hvv.
 		if !slices.ContainsFunc(t.times, func(c Timing) bool { return hamburg[c.stop.id] }) {
 			bremen[id] = t

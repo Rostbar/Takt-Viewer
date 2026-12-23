@@ -177,7 +177,8 @@ type TravelLeg struct {
 }
 
 func journeys(net *mapView, from, to, depart int) [][]TravelLeg {
-	rides := net.window(depart, depart+4*3600, from, to)
+	// ICE can connect two local endpoints even when neither is an ICE station.
+	rides := net.window(depart, depart+4*3600)
 	results := [][]TravelLeg{}
 	for _, itinerary := range plan(net.stations, rides, from, to, depart) {
 		var parts []TravelLeg
@@ -251,7 +252,12 @@ func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "Haltestelle fehlt", 400)
 			return
 		}
-		output = departures(net.window(now, now+7200, id), id, now)
+		rides := net.window(now, now+7200, id)
+		// Apply the ICE view before truncating a busy hub's departure board.
+		if q.Get("mode") == "ice" {
+			rides = slices.DeleteFunc(rides, func(r *Ride) bool { return r.Mode != "ice" })
+		}
+		output = departures(rides, id, now)
 	case "/api/plan":
 		from := validIndex(q.Get("from"), len(net.stations))
 		to := validIndex(q.Get("to"), len(net.stations))

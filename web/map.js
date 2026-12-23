@@ -24,7 +24,7 @@ function leaflet(){
   $('vectorCredit').hidden=true
   root.replaceChildren()
   root.className='raster'
-  const map=L.map(root,{zoomControl:false,attributionControl:false,minZoom:6,maxZoom:19})
+  const map=L.map(root,{zoomControl:false,attributionControl:false,minZoom:3,maxZoom:19})
   activeMap=map
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map)
   project=point=>map.latLngToContainerPoint(point)
@@ -61,7 +61,7 @@ async function vector(){
     if(layer.id==='waterway') layer.paint['line-color']=fills.water
   }
   const map=new maplibregl.Map({
-    container:root,style,center:xy(city.center),zoom:city.bounds?6:13.05,minZoom:5,maxZoom:18,
+    container:root,style,center:xy(city.center),zoom:city.bounds?6:13.05,minZoom:2,maxZoom:18,
     attributionControl:false,dragRotate:false,pitchWithRotate:false,touchPitch:false,
     renderWorldCopies:false,canvasContextAttributes:{antialias:true}
   })
@@ -286,7 +286,13 @@ function drawName({p,size,label}){
 function drawTrack(journey){
   const color=modes[journey.Mode].color
   stroke(journey.Path,'#fff',8)
-  stroke(journey.Path,color,5)
+  if(journey.Mode==='ice'){
+    // A leg with no intermediate rail points uses the direct fallback.
+    for(let i=1;i<journey.Stops.length;i++){
+      const a=journey.Stops[i-1].Index,b=journey.Stops[i].Index
+      stroke(journey.Path.slice(a,b+1),color,5,b===a+1?[6,6]:[])
+    }
+  }else stroke(journey.Path,color,5)
   journey.Stops.forEach((stop,i)=>{
     const end=i===0||i===journey.Stops.length-1
     stopMarker(stop.Station,journey.Path[stop.Index],color,end?6.5:4.1,true)
@@ -312,16 +318,21 @@ function drawStations(zoom){
     stopMarker(selection,point,'#15171b',7,true)
   }
   const choosingStops=mode==='plan'
-  if(choosingStops && zoom<9.5) return
-  if(!choosingStops && (!showStops || zoom<11.75 || mode==='line')) return
+  // Long-distance stops are useful before individual streets are visible.
+  const iceStops=zoom<(choosingStops?9.5:11.75)
+  if(iceStops && (zoom<7 || (!choosingStops && (!filters.has('ice') || (zoom<9.5 && filters.size>1))))) return
+  if(!choosingStops && (!showStops || mode==='line')) return
   const bounds=getBounds()
   stations.forEach((s,id)=>{
+    if(iceStops && !s.Modes.includes('ice')) return
     if(!choosingStops && !s.Modes.some(m=>filters.has(m))) return
     const [lat,lon]=s.Point
     if(lat<bounds.getSouth() || lat>bounds.getNorth() || lon<bounds.getWest() || lon>bounds.getEast()) return
     if(choosingStops && (id===selection.from || id===selection.to)){
       circle(project(s.Point),13,'#ffdc2890')
       stopMarker(id,s.Point,'#1c1e24',6.5,true)
+    }else if(iceStops){
+      stopMarker(id,s.Point,modes.ice.color,3.8,zoom>=8.5)
     }else{
       stopMarker(id,s.Point,'#67727f',choosingStops ? 4.5 : zoom>=15?3.8:zoom>=13?3:2.1,zoom>=(choosingStops?14:16))
     }
@@ -382,7 +393,7 @@ function vehicle(ride,pos,p,small,focused){
 // The labels refer to each network's active trips, including trips
 // continuing outside the city. Marker positions stay geographically exact.
 function areaPins(zoom){
-  const show=zoom<9.5 && (mode==='all' || (mode==='plan' && !route.length))
+  const show=zoom<9.5 && city.id!=='ice' && (mode==='all' || (mode==='plan' && !route.length))
   $('cities').hidden=!show
   if(!show) return
   for(const area of areas){
@@ -430,13 +441,15 @@ function draw(stamp){
     if(lat<bounds.getSouth() || lat>bounds.getNorth() || lon<bounds.getWest() || lon>bounds.getEast()) continue
     const p=project(pos.point)
     if(!inView(p)) continue
-    if(zoom<9.5 && mode==='all'){
+    if(zoom<9.5 && mode==='all' && ride.Mode!=='ice'){
       const color=modes[ride.Mode].color
       circle(p,zoom<8?2.45:3.3,pos.next.Live?color:'#fff',pos.next.Live?'#fff':color,pos.next.Live ? .65 : 1.3)
       hitAreas.push({ride,next:pos.next,x:p.x,y:p.y,rx:5,ry:5})
       continue
     }
-    const small=zoom<11.8 || (zoom<15.5 && occupied.some(q=>Math.abs(q.x-p.x)<39 && Math.abs(q.y-p.y)<26))
+    const ice=ride.Mode==='ice'
+    const minLabelZoom=ice?(filters.size===1 || mode==='line'?7:9.5):11.8
+    const small=zoom<minLabelZoom || (zoom<15.5 && occupied.some(q=>Math.abs(q.x-p.x)<(ice?64:39) && Math.abs(q.y-p.y)<26))
     if(!small) occupied.push(p)
     visible.push({ride,pos,p,small})
   }

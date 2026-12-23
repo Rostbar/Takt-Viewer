@@ -78,6 +78,7 @@ input:placeholder-shown+.clear{display:none}
 .filter span:nth-child(2){margin-right:auto}
 .modeIcon,.stopIcon{height:30px;width:30px;display:grid;place-items:center;flex:none;border-radius:8px;font-size:22px;color:white;font-weight:850;font-family:DM,Arial,sans-serif}
 .modeIcon.s{border-radius:50%}
+.modeIcon.ice{font-size:14px;letter-spacing:-.7px;font-style:italic}
 .stopIcon{color:#374151}
 .stopIcon svg{width:26px;height:26px}
 .filter b{font-size:13px;color:#69727f;font-variant-numeric:tabular-nums;font-weight:550}
@@ -125,7 +126,7 @@ input:placeholder-shown+.clear{display:none}
 .titleRow{gap:9px;margin:2px 0 17px}
 .titleRow .plain{background:var(--paper)}
 .titleRow h2{display:flex;gap:8px;align-items:center;font-size:18px}
-.badge{font-size:13px;letter-spacing:-.15px;color:white;padding:3px 7px;line-height:1.4;border-radius:7px;font-weight:800;min-width:39px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.badge{white-space:nowrap;font-size:13px;letter-spacing:-.15px;color:white;padding:3px 7px;line-height:1.4;border-radius:7px;font-weight:800;min-width:39px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .actions,.endpoints{display:flex;gap:9px;align-items:center}
 .actions button{border-radius:10px;background:var(--paper);font-size:14px;flex:1;padding:11px 0}
 .actions button:hover,.primary{background:var(--yellow);color:#191b20}
@@ -168,9 +169,9 @@ small{display:block;font-weight:500;font-size:12px;color:var(--gray);margin-top:
 .steps .badge{font-size:12px;min-width:31px}
 .part{align-items:flex-start}
 .part small{font-size:13px}
-@media(max-height:710px) and (min-width:721px){
+@media(max-height:765px) and (min-width:721px){
   :root{--space:15px}
-  .filter{height:42px}
+  .filter{height:40px}
   header{padding-block:13px}
   .groupTitle{margin:14px 0 6px}
   .stations{height:49px}

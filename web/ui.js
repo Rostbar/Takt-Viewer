@@ -6,11 +6,16 @@ export const cities = {
   hamburg: {id:'hamburg', name:'Hamburg', center:[53.551,9.992]},
   bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]}
 }
+// The long-distance network has a map view but no city pin.
+export const networks = {
+  ...cities,
+  ice: {id:'ice', get name(){return tr('Deutschland','Germany')}, center:[51.1,10.45], bounds:[[47.25,5.85],[55.05,15.1]]}
+}
 const overview = {id:'all',center:[53.11,11.06],bounds:[[52.21,7.77],[53.95,13.98]]}
 const picker = document.getElementById('city')
 export let city
 export function chooseCity(id) {
-  city=Object.hasOwn(cities,id)?cities[id]:overview
+  city=Object.hasOwn(networks,id)?networks[id]:overview
   picker.value=city.id
   localStorage.setItem('takt-view',city.id)
   const url='?city='+city.id
@@ -26,8 +31,8 @@ export function tr(de,en) {
 
 function initLanguage() {
   document.documentElement.lang = lang
-  document.title = 'Takt · Berlin, Hamburg & Bremen'
-  document.getElementById('map').setAttribute('aria-label',tr('Karte von Berlin, Hamburg und Bremen','Map of Berlin, Hamburg and Bremen'))
+  document.title = tr('Takt · Berlin, Hamburg, Bremen und ICE','Takt · Berlin, Hamburg, Bremen and ICE')
+  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen und das ICE-Netz','Berlin, Hamburg, Bremen and the ICE network'))
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue
@@ -64,7 +69,8 @@ export const modes = {
   s: {name:'S-Bahn', color:'#078447'},
   tram: {name:'Tram', color:'#d72c49'},
   ferry: {get name(){return tr('Fähre','Ferry')}, color:'#007e90'},
-  rail: {get name(){return tr('Regionalbahn','Regional rail')}, color:'#cf590c'}
+  rail: {get name(){return tr('Regionalbahn','Regional rail')}, color:'#cf590c'},
+  ice: {get name(){return tr('ICE · Fernverkehr','ICE · High-speed rail')}, color:'#172e50'}
 }
 
 const paths = {
@@ -96,7 +102,7 @@ export function icon(name){
   return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 }
 export function modeIcon(key) {
-  const shape = ['u','s'].includes(key) ? key.toUpperCase() : icon(key)
+  const shape = ['u','s','ice'].includes(key) ? key.toUpperCase() : icon(key)
   return `<span class="modeIcon ${key}" style="background:${modes[key].color}">${shape}</span>`
 }
 export const $ = id => document.getElementById(id)

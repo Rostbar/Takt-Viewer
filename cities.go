@@ -14,6 +14,7 @@ type City struct {
 	schedule dataset[Network]
 	rail     *railSource
 	isBremen bool
+	isICE    bool
 	feedURL  string
 
 	start       sync.Once
@@ -38,6 +39,10 @@ func newCities(dir string) Cities {
 		}}
 	}
 	return Cities{
+		"ice": {
+			name: "ICE", isICE: true, rail: rail,
+			schedule: dataset[Network]{filepath.Join(dir, "fv.zip"), func() string { return "https://download.gtfs.de/germany/fv_free/latest.zip" }, loadICE},
+		},
 		"berlin": {
 			name:     "Berlin",
 			schedule: schedule("vbb.zip", "de:11000:", func() string { return "https://unternehmen.vbb.de/gtfs" }),
@@ -132,7 +137,7 @@ func (c *City) pollRealtime() {
 	}
 }
 
-// Both cities use the same national feed. Share downloads and keep the
+// Share the national feed between ICE, Hamburg and Bremen. Keep the
 // static index used for Bremen IDs tied to that network's release.
 type railSource struct {
 	file     dataset[RailIndex]
@@ -176,6 +181,13 @@ func (s *railSource) latest() *Realtime {
 func (c *City) pollRail() {
 	for {
 		n := c.activeNetwork()
+		if c.isICE {
+			if rt := c.rail.latest(); fresh(rt) {
+				n.realtime.Store(n.iceUpdates(rt))
+			}
+			time.Sleep(25 * time.Second)
+			continue
+		}
 		index := n.rail
 		if !c.isBremen {
 			var err error

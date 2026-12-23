@@ -87,6 +87,7 @@ type Network struct {
 	realtime atomic.Pointer[Realtime]
 	regional atomic.Pointer[Realtime]
 	rail     *RailIndex
+	ice      map[string]*Trip
 	stations []Station
 	trips    []*Trip
 	version  string
