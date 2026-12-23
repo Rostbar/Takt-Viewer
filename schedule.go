@@ -189,7 +189,45 @@ func (a archive) services() (map[string]*Service, error) {
 	return services, err
 }
 
-func (a archive) loadTrips() (map[string]*Trip, error) {
+// A feed can cover a whole state. Count stops before allocating timetables
+// so we only retain trips reaching the area, including their outer stops.
+// The rows of a trip need not be contiguous or in travel order.
+func (a archive) countStops(stops map[string]*Platform) (map[string]int, error) {
+	type count struct {
+		size  int
+		local bool
+	}
+	all := make(map[string]*count)
+	var lastID string
+	var last *count
+	err := a.read("stop_times", "trip_id stop_id", func(r []string) {
+		if last == nil || lastID != r[0] {
+			lastID, last = r[0], all[r[0]]
+			if last == nil {
+				last = &count{}
+				all[strings.Clone(lastID)] = last
+			}
+		}
+		last.size++
+		if !last.local {
+			if p := stops[r[1]]; p != nil {
+				last.local = p.inCity
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	local := make(map[string]int)
+	for id, c := range all {
+		if c.local && c.size >= 2 {
+			local[id] = c.size
+		}
+	}
+	return local, nil
+}
+
+func (a archive) loadTrips(counts map[string]int) (map[string]*Trip, error) {
 	services, err := a.services()
 	if err != nil {
 		return nil, err
@@ -208,28 +246,43 @@ func (a archive) loadTrips() (map[string]*Trip, error) {
 	if err != nil {
 		return nil, err
 	}
-	trips := make(map[string]*Trip, 270000)
+	// csv.Reader returns fields backed by an entire row. Keep only the
+	// identifiers we need and share the many repeated destinations/shapes.
+	pool := make(map[string]string)
+	intern := func(value string) string {
+		if existing, ok := pool[value]; ok {
+			return existing
+		}
+		value = strings.Clone(value)
+		pool[value] = value
+		return value
+	}
+	trips := make(map[string]*Trip, len(counts))
 	err = a.read("trips", "trip_id service_id route_id trip_headsign shape_id", func(r []string) {
+		count := counts[r[0]]
+		if count == 0 {
+			return
+		}
 		service := services[r[1]]
 		route, ok := routes[r[2]]
 		if service != nil && ok {
-			trips[r[0]] = &Trip{id: r[0], head: cleanName(r[3]), shape: r[4], route: route, service: service}
+			id := strings.Clone(r[0])
+			trips[id] = &Trip{
+				id: id, head: intern(cleanName(r[3])), shape: intern(r[4]),
+				route: route, service: service, times: make([]Timing, 0, count),
+			}
 		}
 	})
 	return trips, err
 }
 
 func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
-	trips, err := a.loadTrips()
-	if err != nil {
-		return nil, err
-	}
 	stops := make(map[string]*Platform)
 	columns := "stop_id stop_name stop_lat stop_lon parent_station"
 	if stopPrefix == "VBN" {
 		columns += " zone_id"
 	}
-	err = a.read("stops", columns, func(r []string) {
+	err := a.read("stops", columns, func(r []string) {
 		group := r[4]
 		if group == "" {
 			parts := strings.SplitN(r[0], ":", 4)
@@ -246,19 +299,27 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 	if err != nil {
 		return nil, err
 	}
-	var order []*Trip
+	counts, err := a.countStops(stops)
+	if err != nil {
+		return nil, err
+	}
+	trips, err := a.loadTrips(counts)
+	if err != nil {
+		return nil, err
+	}
+	order := make([]*Trip, 0, len(trips))
+	var lastID string
 	var last *Trip
 	err = a.read("stop_times", "trip_id stop_id stop_sequence arrival_time departure_time pickup_type drop_off_type", func(r []string) {
-		if last == nil || last.id != r[0] {
-			last = trips[r[0]]
+		if lastID != r[0] {
+			lastID, last = r[0], trips[r[0]]
 		}
-		p := stops[r[1]]
-		if last == nil || p == nil {
+		if last == nil {
 			return
 		}
-		if len(last.times) == 0 {
-			order = append(order, last)
-			last.times = make([]Timing, 0, 24)
+		p := stops[r[1]]
+		if p == nil {
+			return
 		}
 		arr, dep := seconds(r[3]), seconds(r[4])
 		if arr < 0 {
@@ -268,6 +329,9 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 			dep = arr
 		}
 		if arr >= 0 {
+			if len(last.times) == 0 {
+				order = append(order, last)
+			}
 			last.times = append(last.times, Timing{p, arr, dep, uint16(number(r[2])), r[5] == "1", r[6] == "1"})
 		}
 	})
@@ -379,35 +443,9 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	if a["trips.txt"] == nil {
 		return nil, fmt.Errorf("kein GTFS-Fahrplan")
 	}
-	// Shapes and departures are independent streams in the ZIP archive.
-	shapes := map[string][]Point{}
-	done := make(chan error, 1)
-	go func() {
-		done <- a.read("shapes", "shape_id shape_pt_lat shape_pt_lon shape_pt_sequence", func(r []string) {
-			p := point(r[1], r[2])
-			points := shapes[r[0]]
-			idx := number(r[3])
-			if idx < 0 || idx > 100000 {
-				return
-			}
-			if idx < len(points) {
-				points[idx] = p
-			} else {
-				for len(points) < idx {
-					points = append(points, p)
-				}
-				points = append(points, p)
-			}
-			shapes[r[0]] = points
-		})
-	}()
 	trips, err := a.loadTimes(stopPrefix)
-	shapeErr := <-done
 	if err != nil {
 		return nil, err
-	}
-	if shapeErr != nil {
-		return nil, shapeErr
 	}
 	if len(trips) == 0 {
 		return nil, fmt.Errorf("keine Fahrten im Stadtgebiet")
@@ -434,6 +472,37 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	net := &Network{trips: trips, rail: rail, version: modified.Format("02.01.2006"),
 		revision: fmt.Sprintf("%x-%x", a["stop_times.txt"].CRC32, a["stops.txt"].CRC32)}
 	net.indexStations()
+	// Load only the shapes referenced by local trips. Waiting until after
+	// stop indexing avoids keeping the raw geometry and CSV lookup tables
+	// in memory at the same time.
+	shapes := map[string][]Point{}
+	for _, t := range trips {
+		if t.shape != "" {
+			shapes[t.shape] = nil
+		}
+	}
+	err = a.read("shapes", "shape_id shape_pt_lat shape_pt_lon shape_pt_sequence", func(r []string) {
+		points, needed := shapes[r[0]]
+		if !needed {
+			return
+		}
+		idx := number(r[3])
+		if idx < 0 || idx > 100000 {
+			return
+		}
+		p := point(r[1], r[2])
+		if idx < len(points) {
+			points[idx] = p
+		} else {
+			for len(points) <= idx {
+				points = append(points, p)
+			}
+			shapes[r[0]] = points
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	net.linkPaths(shapes)
 	return net, nil
 }

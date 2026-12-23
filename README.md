@@ -1,6 +1,6 @@
 # Takt · Berlin, Hamburg & Bremen
 
-Takt is a public transport map and journey planner that runs on your computer. It shows Berlin, Hamburg and the Bremen region together. Click a city on the map or use the menu next to the logo to zoom in. All three networks keep updating as you move around. The app supports German and English.
+Takt is a public transport map and journey planner that runs on your Android device or computer. It shows Berlin, Hamburg and the Bremen region together. Click a city on the map or use the menu next to the logo to zoom in. All three networks keep updating as you move around. The app supports German and English.
 
 | City | Services on the map | Predictions |
 | --- | --- | --- |
@@ -10,7 +10,23 @@ Takt is a public transport map and journey planner that runs on your computer. I
 
 Berlin and Hamburg include complete trips with at least one stop in the respective city. The Bremen area includes VBN services around Bremen, Oldenburg, Delmenhorst and Bremerhaven, plus regional trains serving local hubs. A vehicle can travel beyond these areas.
 
-## Run locally
+## Android
+
+Install the signed `Takt.apk` on a 64-bit ARM or x86 device running Android 8.0 or later with an up-to-date Android System WebView. The phone runs the map, timetable processing and route planner locally. No PC or separate server is needed.
+
+At first launch, confirm the timetable download over Wi-Fi. Allow about 210 MB for the timetable archives, plus space for updates. The app refreshes these files daily when in use, which can download a similar amount again. The three regions load one at a time to limit peak memory use. Map tiles and predictions require internet access. Live polling pauses when the app is in the background.
+
+### Build the APK on Windows
+
+Install Go 1.26.4 or newer, JDK 21, Android SDK Platform 36, Build Tools 36.1.0 and Android NDK r30. Set `JAVA_HOME`, `ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME` to those installations. From the repository root, run the following in PowerShell.
+
+```powershell
+.\android\build.ps1
+```
+
+The script compiles both native libraries, packages the web assets, then signs and verifies `outputs\Takt.apk`. On the first build it creates a private signing key in `$HOME\.android\takt` and stores its password using Windows DPAPI. Use the same Windows account and key directory for updates. Use `-KeyDir` to choose another private location. Keep the key and password files out of version control.
+
+## Desktop
 
 Install Go 1.26.4 or newer and run the following commands in the repository folder.
 

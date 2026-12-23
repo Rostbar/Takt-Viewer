@@ -399,10 +399,19 @@ window.addEventListener('takt-language',()=>{
   content.scrollTop=scroll
   if(lastSuccess) $('signal').textContent=statusText()
 })
-document.addEventListener('keydown',e=>{
-  if(e.key!=='Escape' || $('about').open) return
-  if(page==='results') planner()
+function back(){
+  if($('about').open) $('about').close()
+  else if(page==='results') planner()
+  else if(page==='ride' && selectedLine) showLine(selectedLine)
   else if(page!=='all') home(page!=='station')
+  else if(mobile() && !panel.classList.contains('collapsed')) compact(true)
+  else if(city.id!=='all') jump('all')
+  else return false
+  return true
+}
+window.taktBack=back
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && !$('about').open) back()
 })
 function tick(){
   $('clock').textContent=clock(now(),true)
@@ -448,10 +457,13 @@ async function poll(remainingFastPolls=5){
     update()
     tick()
     if($('about').open) showInfo()
-    if((regionNames.some(a=>!feeds[a.id]?.Updated)) && remainingFastPolls>0) setTimeout(()=>poll(remainingFastPolls-1),3000)
+    if(regionNames.some(a=>!feeds[a.id]) && performance.now()<120000) setTimeout(poll,4000)
+    else if(regionNames.some(a=>!feeds[a.id]?.Updated) && remainingFastPolls>0) setTimeout(()=>poll(remainingFastPolls-1),3000)
     else setTimeout(()=>poll(0),20000)
   } catch(e){
-    if(e.status!==503){
+    if(e.status===503 && !stations.length && performance.now()>8000){
+      content.innerHTML='<p class="message">'+tr('Fahrpläne werden geladen. Die Regionen erscheinen nacheinander.','Loading timetables. Each region will appear as soon as it is ready.')+'</p>'
+    }else if(e.status!==503){
       $('signal').textContent=tr('Offline','Offline')
       $('status').classList.remove('online')
       if(now()-lastSuccess>60) {

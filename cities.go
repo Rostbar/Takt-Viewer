@@ -57,10 +57,23 @@ func newCities(dir string) Cities {
 	}
 }
 
+// On phones only one compressed timetable is expanded at a time.
+var loads = make(chan struct{}, 3)
+var pausePredictions atomic.Bool
+
+func (c *City) load(refresh bool) (*Network, error) {
+	loads <- struct{}{}
+	defer func() { <-loads }()
+	if refresh {
+		return c.schedule.download()
+	}
+	return c.schedule.load()
+}
+
 // Each network loads and refreshes independently.
 func (c *City) run() {
 	for {
-		n, err := c.schedule.load()
+		n, err := c.load(false)
 		if err == nil {
 			c.network.Store(n)
 			log.Printf("%s: %d Haltestellen, %d Fahrtenvarianten", c.name, len(n.stations), len(n.trips))
@@ -77,7 +90,7 @@ func (c *City) run() {
 	}
 	runtime.GC()
 	for range time.Tick(24 * time.Hour) {
-		updated, err := c.schedule.download()
+		updated, err := c.load(true)
 		if err != nil {
 			log.Println(c.name, "Fahrplan-Aktualisierung:", err)
 			continue
@@ -87,7 +100,7 @@ func (c *City) run() {
 }
 
 func (c *City) activeNetwork() *Network {
-	for time.Now().Unix()-c.lastRequest.Load() > 120 {
+	for pausePredictions.Load() || time.Now().Unix()-c.lastRequest.Load() > 120 {
 		time.Sleep(3 * time.Second)
 	}
 	return c.network.Load()

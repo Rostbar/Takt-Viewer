@@ -1,4 +1,5 @@
-let lang = localStorage.getItem('takt-lang') === 'en' ? 'en' : 'de'
+const locale = location.hostname==='appassets.androidplatform.net' && !navigator.language.startsWith('de') ? 'en' : 'de'
+let lang = localStorage.getItem('takt-lang') || locale
 
 export const cities = {
   berlin: {id:'berlin', name:'Berlin', center:[52.5188,13.395]},

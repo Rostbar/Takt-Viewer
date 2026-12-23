@@ -2,4 +2,12 @@
 /data/
 /outputs/
 *.exe
+*.apk
+*.apks
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
 
