@@ -1,5 +1,5 @@
-import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city } from './ui.js'
-import { initMap, updateMap, position } from './map.js'
+import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city, cities, chooseCity } from './ui.js'
+import { initMap, updateMap, position, focusCity, updatePins } from './map.js'
 
 const panel=$('panel')
 const content=$('content')
@@ -9,7 +9,15 @@ const mobile=()=>window.innerWidth<=720
 const stationName=id=>esc(stations[id].Name)
 const modeName=key=>modes[key].name
 const onRoute=()=>page==='plan'||page==='results'
-const statusText=()=>!feedUpdated?tr('Fahrplan','Timetable'):city.id==='hamburg'?tr('S + Regio live','Live rail'):'Live'
+const regionNames=Object.values(cities)
+const rideRegion=v=>v.ID.split('/',1)[0]
+const regionLabel=v=>cities[v.Region||rideRegion(v)]?.name||''
+const statusText=()=>{
+  const ready=Object.keys(feeds).length
+  if(ready<regionNames.length) return tr('Netze ','Networks ')+ready+'/'+regionNames.length
+  return feedUpdated?'Live':tr('Fahrplan','Timetable')
+}
+let feeds={}
 let page='all', selection=null, selectedLine=null, showStops=true, stations=[], vehicles=[]
 let feedUpdated=0, lastSuccess=0, version='', requestID=0, noticeTimer, trips=[], selectedTrip=0
 let origin=null,destination=null,departure=''
@@ -28,7 +36,8 @@ function notice(msg) {
 
 async function api(path) {
   const url=new URL('/api/'+path,location.origin)
-  url.searchParams.set('city',city.id)
+  url.searchParams.set('city','all')
+  if(version && !['stations','live'].includes(path)) url.searchParams.set('version',version)
   const res=await fetch(url,{signal:AbortSignal.timeout(18000)})
   if(!res.ok){
     const err=new Error(String(res.status))
@@ -119,7 +128,7 @@ function counts(){
   const live=running()
   for(const key of keys) $('count-'+key).textContent=count(live.filter(v=>v.Mode===key).length)
   const n=live.filter(v=>filters.has(v.Mode)).length
-  $('total').textContent=count(n)+' '+tr('Fahrten · Positionen geschätzt','trips · Estimated positions')
+  $('total').textContent=count(n)+' '+tr('Fahrten gesamt · Positionen geschätzt','trips in total · Estimated positions')
 }
 
 function search(inputId,choose,includeLines=false){
@@ -134,15 +143,15 @@ function search(inputId,choose,includeLines=false){
     if(!q) return
     const lines=new Map()
     if(includeLines) for(const v of running()) {
-      if(normalize(v.Line).startsWith(q)) lines.set(v.Mode+v.Line,v)
+      if(normalize(v.Line).startsWith(q)) lines.set(rideRegion(v)+'/'+v.Mode+'/'+v.Line,v)
     }
-    const matches=searchIndex.filter(s=>s.key.includes(q)||s.other.includes(q)||s.alias.includes(q))
-    const score=s=>(s.key===q||s.alias===q?1000:s.key.startsWith(q)?400:0)+s.Modes.length*25-s.key.length
+    const matches=searchIndex.filter(s=>s.key.includes(q)||s.other.includes(q)||s.alias.includes(q)||s.abbr.includes(q))
+    const score=s=>(s.key===q||s.alias===q||s.abbr===q||s.other===q?1000:s.key.startsWith(q)?400:0)+(s.Region===city.id?100:0)+s.Modes.length*25-s.key.length
     matches.sort((a,b)=>score(b)-score(a))
-    const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||a.Line.localeCompare(b.Line))
+    const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||Number(rideRegion(b)===city.id)-Number(rideRegion(a)===city.id)||a.Line.localeCompare(b.Line))
     items=[...lineItems.slice(0,4),...matches.slice(0,9)]
     box.innerHTML=items.map((s,i)=>`<button type="button" class="suggest ${i===0?'marked':''}">
-      ${s.Line?badge(s):icon('pin')}<span>${s.Line?modeName(s.Mode)+' '+esc(s.Line):esc(s.Name)}</span>
+      ${s.Line?badge(s):icon('pin')}<span>${s.Line?modeName(s.Mode)+' '+esc(s.Line):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
       ${s.Modes?s.Modes.map(k=>`<i style="background:${modes[k].color}"></i>`).join(''):icon('right')}</button>`).join('')||
       `<p class="message">${tr('Keine Treffer','No matches')}</p>`
     Array.from(box.querySelectorAll('button')).forEach((el,i)=>el.onclick=()=>pick(i))
@@ -180,12 +189,12 @@ function search(inputId,choose,includeLines=false){
 }
 
 function lineRides(){
-  return running().filter(v=>v.Mode===selectedLine.Mode && v.Line===selectedLine.Line)
+  return running().filter(v=>v.Mode===selectedLine.Mode && v.Line===selectedLine.Line && rideRegion(v)===rideRegion(selectedLine))
 }
 function showLine(v){
   enter('line')
   selectedLine=v
-  content.innerHTML=titleRow(modeName(v.Mode)+' '+esc(v.Line))+'<div id="rows"></div>'
+  content.innerHTML=titleRow(modeName(v.Mode)+' '+esc(v.Line)+' · '+regionLabel(v))+'<div id="rows"></div>'
   $('back').onclick=()=>home(true)
   lineRows()
   update(true)
@@ -349,17 +358,31 @@ function clickMap(item){
 
 function showInfo(){
   const active=running()
-  const n=active.filter(v=>position(v,now())?.next.Live).length
-  const stamp=feedUpdated?clock(feedUpdated,true):'–'
-  $('summary').textContent=tr(
-    `${count(n)} von ${count(active.length)} laufenden Fahrten mit Prognose. Echtzeitstand ${stamp} · Fahrplan vom ${version}.`,
-    `${count(n)} of ${count(active.length)} active trips have predictions. Feed updated at ${stamp} · Timetable dated ${version}.`)
-  $('about').showModal()
+  $('summary').innerHTML=regionNames.map(area=>{
+    const f=feeds[area.id]
+    const list=active.filter(v=>rideRegion(v)===area.id)
+    const n=list.filter(v=>position(v,now())?.next.Live).length
+    const title='<strong>'+area.name+'</strong>'
+    if(!f) return title+'<small>'+tr('Fahrplan wird geladen …','Loading timetable …')+'</small>'
+    const stamp=f.Updated?clock(f.Updated,true):'–'
+    const status=tr(
+      count(n)+' von '+count(list.length)+' Fahrten mit Prognose',
+      count(n)+' of '+count(list.length)+' trips with predictions')
+    return title+' · '+status+'<small>'+tr('Echtzeit ','Feed ')+stamp+tr(' · Datenstand ',' · Timetable data ')+esc(f.Version)+'</small>'
+  }).join('')
+  if(!$('about').open) $('about').showModal()
 }
+function jump(id){
+  chooseCity(id)
+  if(page!=='plan') home()
+  if(mobile()) compact(true)
+  focusCity()
+}
+$('city').onchange=e=>jump(e.target.value)
 $('about').querySelector('button').onclick=()=>$('about').close()
 $('info').onclick=showInfo
 $('status').onclick=showInfo
-$('brand').onclick=e=>{e.preventDefault();home(true)}
+$('brand').onclick=e=>{e.preventDefault();if(page==='plan') home();jump('all')}
 $('homeTab').onclick=()=>home(onRoute()||page==='ride'||page==='line')
 $('planTab').onclick=planner
 $('collapse').onclick=()=>compact(!panel.classList.contains('collapsed'))
@@ -386,26 +409,34 @@ function tick(){
   if(page==='ride' && selection) rideProgress()
   if(page==='plan' && !departure && document.activeElement!==$('time')) setTime()
   if(page==='all' && $('total')) counts()
+  const totals=Object.fromEntries(regionNames.map(area=>[area.id,0]))
+  for(const ride of running()) if(filters.has(ride.Mode)) totals[rideRegion(ride)]++
+  updatePins(totals,feeds)
 }
 async function poll(remainingFastPolls=5){
   try{
-    if(!stations.length){
-      const data=await api('stations')
-      version=data.Version
-      stations=data.Stations
+    const data=await api('live')
+    if(!stations.length || data.Version!==version) {
+      // A late region can change stop indices. Never mix two snapshots.
+      const current=await api('stations')
+      if(current.Version!==data.Version){setTimeout(poll,250);return}
+      const first=!stations.length
+      const collapsed=panel.classList.contains('collapsed')
+      version=current.Version
+      stations=current.Stations
+      origin=destination=null
+      trips=[]
       searchIndex=stations.map((s,id)=>{
-        const name=s.Name.replace(/^(S\+U|U|S) /,'').replace(/^Hamburg[-, ]+/, '')
-        return {...s,id,key:normalize(name),other:normalize(s.Name),alias:normalize(name.replace(/\bHbf\b/i,'Hauptbahnhof'))}
+        const full=s.Name.replace(/^(S\+U|U|S) /,'')
+        const name=full.replace(/^(Hamburg|Bremen|Berlin)[-, ]+/,'')
+        return {...s,id,key:normalize(name),other:normalize(s.Name),
+          alias:normalize(name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof')),
+          abbr:normalize(full.replace(/\(Oldb\)/gi,'').replace(/Hauptbahnhof/i,'Hbf'))}
       })
       home()
-      if(mobile()) compact(true)
+      if(first?mobile():collapsed) compact(true)
     }
-    const data=await api('live')
-    if(data.Version!==version) {
-      // Station indices are specific to a timetable release.
-      location.reload()
-      return
-    }
+    feeds=data.Feeds
     vehicles=data.Vehicles
     feedUpdated=data.Updated
     lastSuccess=now()
@@ -416,7 +447,8 @@ async function poll(remainingFastPolls=5){
     if(page==='ride' && selection) await refreshRide(requestID,selection.ID)
     update()
     tick()
-    if(!feedUpdated && remainingFastPolls>0) setTimeout(()=>poll(remainingFastPolls-1),3000)
+    if($('about').open) showInfo()
+    if((regionNames.some(a=>!feeds[a.id]?.Updated)) && remainingFastPolls>0) setTimeout(()=>poll(remainingFastPolls-1),3000)
     else setTimeout(()=>poll(0),20000)
   } catch(e){
     if(e.status!==503){
@@ -432,7 +464,7 @@ async function poll(remainingFastPolls=5){
     setTimeout(poll,2500)
   }
 }
-initMap(clickMap)
+initMap(clickMap,jump)
 tick()
 setInterval(tick,1000)
 poll()

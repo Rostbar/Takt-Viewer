@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -16,12 +17,24 @@ import (
 var berlin, _ = time.LoadLocation("Europe/Berlin")
 var lastRequest atomic.Int64
 
+func fresh(rt *Realtime) bool {
+	return rt != nil && time.Since(time.Unix(rt.Timestamp, 0)) < 3*time.Minute
+}
+
 func (n *Network) currentFeed() *Realtime {
-	feed := n.realtime.Load()
-	if feed != nil && time.Since(time.Unix(feed.Timestamp, 0)) < 3*time.Minute {
+	feed, rail := n.realtime.Load(), n.regional.Load()
+	if !fresh(feed) {
+		feed = &Realtime{}
+	}
+	if !fresh(rail) {
 		return feed
 	}
-	return &Realtime{}
+	if len(feed.Updates) == 0 {
+		return rail
+	}
+	result := &Realtime{Timestamp: max(feed.Timestamp, rail.Timestamp), Updates: maps.Clone(feed.Updates)}
+	maps.Copy(result.Updates, rail.Updates)
+	return result
 }
 
 // GTFS counts seconds from noon minus twelve hours, including on DST changes.
@@ -163,8 +176,8 @@ type TravelLeg struct {
 	Lines              *Journey
 }
 
-func journeys(net *Network, feed *Realtime, from, to, depart int) [][]TravelLeg {
-	rides := net.window(feed, depart, depart+4*3600)
+func journeys(net *mapView, from, to, depart int) [][]TravelLeg {
+	rides := net.window(depart, depart+4*3600, from, to)
 	results := [][]TravelLeg{}
 	for _, itinerary := range plan(net.stations, rides, from, to, depart) {
 		var parts []TravelLeg
@@ -201,19 +214,19 @@ func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 	if key == "" {
 		key = "berlin"
 	}
-	city := cities[key]
-	if city == nil {
+	if key != "all" && cities[key] == nil {
 		http.Error(w, "Unbekannte Stadt", http.StatusBadRequest)
 		return
 	}
-	city.lastRequest.Store(time.Now().Unix())
-	city.start.Do(func() { go city.run() })
-	net := city.network.Load()
-	if net == nil {
+	net := cities.snapshot(key)
+	if len(net.regions) == 0 {
 		http.Error(w, "Fahrplan wird geladen", 503)
 		return
 	}
-	feed := net.currentFeed()
+	if version := q.Get("version"); version != "" && version != net.version {
+		http.Error(w, "Fahrplan wurde aktualisiert", http.StatusConflict)
+		return
+	}
 	now := int(time.Now().Unix())
 	var output any
 	switch req.URL.Path {
@@ -221,44 +234,24 @@ func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 		output = map[string]any{"Stations": net.stations, "Version": net.version}
 	case "/api/live":
 		vehicles := []Journey{}
-		for _, r := range net.window(feed, now, now+60) {
+		for _, r := range net.window(now, now+60) {
 			vehicles = append(vehicles, r.preview(now))
 		}
-		output = map[string]any{"Time": now, "Updated": feed.Timestamp, "Vehicles": vehicles, "Version": net.version}
+		output = map[string]any{"Time": now, "Updated": net.updated, "Feeds": net.feeds, "Vehicles": vehicles, "Version": net.version}
 	case "/api/ride":
-		date, id, ok := strings.Cut(q.Get("id"), "/")
-		d, err := time.ParseInLocation("20060102", date, berlin)
-		if ok && err == nil {
-			for _, t := range net.trips {
-				if t.id != id || !t.service.active(date, d.Weekday()) {
-					continue
-				}
-				u := feed.Updates[q.Get("id")]
-				if u != nil && !u.Matches(t.route.id) {
-					u = nil
-				}
-				if u != nil && u.Cancelled {
-					break
-				}
-				r := t.instance(date, serviceStart(d), u)
-				first, last := limits(r.Calls)
-				if first < last {
-					output = r.section(first, last)
-				}
-				break
-			}
-		}
-		if output == nil {
+		journey := net.ride(q.Get("id"))
+		if journey == nil {
 			http.Error(w, "Fahrt entfällt oder ist nicht verfügbar.", 404)
 			return
 		}
+		output = journey
 	case "/api/departures":
 		id := validIndex(q.Get("station"), len(net.stations))
 		if id < 0 {
 			http.Error(w, "Haltestelle fehlt", 400)
 			return
 		}
-		output = departures(net.window(feed, now, now+7200), id, now)
+		output = departures(net.window(now, now+7200, id), id, now)
 	case "/api/plan":
 		from := validIndex(q.Get("from"), len(net.stations))
 		to := validIndex(q.Get("to"), len(net.stations))
@@ -275,7 +268,7 @@ func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "Start und Ziel prüfen", 400)
 			return
 		}
-		output = journeys(net, feed, from, to, depart)
+		output = journeys(net, from, to, depart)
 	default:
 		http.NotFound(w, req)
 		return

@@ -1,18 +1,23 @@
 let lang = localStorage.getItem('takt-lang') === 'en' ? 'en' : 'de'
 
-const requested = new URLSearchParams(location.search).get('city') || localStorage.getItem('takt-city')
-export const city = requested === 'hamburg'
-  ? {id:'hamburg', name:'Hamburg', center:[53.551,9.992], bounds:[[53.39,9.73],[53.75,10.32]]}
-  : {id:'berlin', name:'Berlin', center:[52.5188,13.395], bounds:[[52.337,13.085],[52.68,13.765]]}
+export const cities = {
+  berlin: {id:'berlin', name:'Berlin', center:[52.5188,13.395]},
+  hamburg: {id:'hamburg', name:'Hamburg', center:[53.551,9.992]},
+  bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]}
+}
+const overview = {id:'all',center:[53.11,11.06],bounds:[[52.21,7.77],[53.95,13.98]]}
 const picker = document.getElementById('city')
-picker.value = city.id
-picker.onchange = () => { location.search = '?city='+picker.value }
-localStorage.setItem('takt-city',city.id)
-if (!location.search) history.replaceState(null,'','?city='+city.id)
+export let city
+export function chooseCity(id) {
+  city=Object.hasOwn(cities,id)?cities[id]:overview
+  picker.value=city.id
+  localStorage.setItem('takt-view',city.id)
+  const url='?city='+city.id
+  history.replaceState(null,'',url)
+  document.getElementById('brand').href=url
+}
+chooseCity(new URLSearchParams(location.search).get('city') || localStorage.getItem('takt-view'))
 window.addEventListener('pageshow',()=>{picker.value=city.id})
-document.getElementById('brand').href = '?city='+city.id
-document.getElementById('aboutTitle').textContent = 'Takt '+city.name
-for(const element of document.querySelectorAll('[data-city]')) element.hidden = element.dataset.city !== city.id
 
 export function tr(de,en) {
   return lang === 'en' ? en : de
@@ -20,8 +25,8 @@ export function tr(de,en) {
 
 function initLanguage() {
   document.documentElement.lang = lang
-  document.title = 'Takt '+city.name+tr(' · Live-Karte',' · Live map')
-  document.getElementById('map').setAttribute('aria-label',tr('Karte von ','Map of ')+city.name)
+  document.title = 'Takt · Berlin, Hamburg & Bremen'
+  document.getElementById('map').setAttribute('aria-label',tr('Karte von Berlin, Hamburg und Bremen','Map of Berlin, Hamburg and Bremen'))
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue
@@ -56,9 +61,8 @@ export const modes = {
   bus: {name: 'Bus', color:'#8250bb'},
   u: {name:'U-Bahn', color:'#1260c9'},
   s: {name:'S-Bahn', color:'#078447'},
-  ...(city.id==='hamburg'
-    ? {ferry: {get name(){return tr('Fähre','Ferry')}, color:'#007e90'}}
-    : {tram: {name:'Tram', color:'#d72c49'}}),
+  tram: {name:'Tram', color:'#d72c49'},
+  ferry: {get name(){return tr('Fähre','Ferry')}, color:'#007e90'},
   rail: {get name(){return tr('Regionalbahn','Regional rail')}, color:'#cf590c'}
 }
 

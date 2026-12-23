@@ -59,7 +59,7 @@ func main() {
 	if err != nil {
 		client := http.Client{Timeout: time.Second}
 		res, probeErr := client.Get(url + "takt-status")
-		if probeErr == nil && res.Header.Get("X-Takt") == "2" && !*noOpen {
+		if probeErr == nil && res.Header.Get("X-Takt") == "3" && !*noOpen {
 			res.Body.Close()
 			openPage(url)
 			return
@@ -74,7 +74,7 @@ func main() {
 	mux.Handle("GET /", http.FileServer(http.FS(files)))
 	cities := newCities(*dir)
 	mux.HandleFunc("GET /api/", cities.api)
-	mux.HandleFunc("GET /takt-status", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Takt", "2") })
+	mux.HandleFunc("GET /takt-status", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Takt", "3") })
 	log.Println("Takt läuft unter", url)
 	log.Println("Dieses Fenster zum Beenden schließen.")
 	if !*noOpen {

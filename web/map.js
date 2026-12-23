@@ -1,9 +1,9 @@
-import { $, modes, now, delay, city } from './ui.js'
+import { $, modes, now, delay, city, cities, tr, icon } from './ui.js'
 
 const canvas=$('traffic')
 const ctx=canvas.getContext('2d')
 const root=$('map')
-const center=city.center
+const areas=Object.values(cities)
 const compact=()=>window.innerWidth<=720
 const xy=p=>[p[1],p[0]]
 function padding(){
@@ -42,7 +42,7 @@ function leaflet(){
   }
   map.on('move zoom resize',invalidate)
   map.on('click',e=>selectAt(e.containerPoint))
-  setCenter(center,14)
+  focusCity()
 }
 
 async function vector(){
@@ -61,7 +61,7 @@ async function vector(){
     if(layer.id==='waterway') layer.paint['line-color']=fills.water
   }
   const map=new maplibregl.Map({
-    container:root,style,center:xy(center),zoom:13.05,minZoom:5,maxZoom:18,
+    container:root,style,center:xy(city.center),zoom:city.bounds?6:13.05,minZoom:5,maxZoom:18,
     attributionControl:false,dragRotate:false,pitchWithRotate:false,touchPitch:false,
     renderWorldCopies:false,canvasContextAttributes:{antialias:true}
   })
@@ -81,7 +81,7 @@ async function vector(){
     map.jumpTo({center:xy(p),zoom:z-1})
     map.panBy([(pad.right-pad.left)/2,(pad.bottom-pad.top)/2],{duration:0})
   }
-  setCenter(center,14.2)
+  focusCity()
   map.on('move',invalidate)
   map.on('rotate',invalidate)
   map.on('click',event=>selectAt(event.point))
@@ -101,17 +101,32 @@ function refreshView(){
   else if(mode==='plan' && route.length) fitBounds(route.flatMap(section=>section.points))
   else if(mode==='station') setCenter(stations[selection].Point,16)
   else if(mode==='line' && vehicles.length) fitBounds(vehicles.flatMap(v=>v.Path))
-  else setCenter(center,14.2)
+  else focusCity()
 }
 
-export async function initMap(click){
+export function focusCity(){
+  if(!project) return
+  if(city.bounds) fitBounds(city.bounds)
+  else setCenter(city.center,14.2)
+}
+
+export async function initMap(click,jump){
+  for(const area of areas) {
+    const button=document.createElement('button')
+    button.className='areaPin card'
+    button.id='pin-'+area.id
+    button.hidden=true
+    button.innerHTML=area.name+' <b>…</b>'+icon('right')
+    button.onclick=()=>jump(area.id)
+    $('cities').appendChild(button)
+  }
   handler=click
   try {
     if(!window.maplibregl || !document.createElement('canvas').getContext('webgl2')) leaflet()
     else await vector()
   } catch {leaflet()}
-  $('overview').onclick=()=>fitBounds(city.bounds)
-  $('central').onclick=()=>mode==='all'?setCenter(center,14.2):refreshView()
+  $('overview').onclick=()=>jump('all')
+  $('central').onclick=refreshView
   $('plus').onclick=()=>changeZoom(1)
   $('minus').onclick=()=>changeZoom(-1)
   root.addEventListener('mousemove',e=>updateHover(hitTest(e.clientX,e.clientY)))
@@ -297,6 +312,7 @@ function drawStations(zoom){
     stopMarker(selection,point,'#15171b',7,true)
   }
   const choosingStops=mode==='plan'
+  if(choosingStops && zoom<9.5) return
   if(!choosingStops && (!showStops || zoom<11.75 || mode==='line')) return
   const bounds=getBounds()
   stations.forEach((s,id)=>{
@@ -363,6 +379,32 @@ function vehicle(ride,pos,p,small,focused){
   hitAreas.push({ride,next:pos.next,x:p.x,y:p.y,rx:w/2+3,ry:14})
 }
 
+// The labels refer to each network's active trips, including trips
+// continuing outside the city. Marker positions stay geographically exact.
+function areaPins(zoom){
+  const show=zoom<9.5 && (mode==='all' || (mode==='plan' && !route.length))
+  $('cities').hidden=!show
+  if(!show) return
+  for(const area of areas){
+    const button=$('pin-'+area.id), p=project(area.center)
+    button.hidden=!inView(p,0)
+    if(button.hidden) continue
+    const down=area.id==='bremen'
+    button.style.left=Math.round(p.x)+'px'
+    button.style.top=Math.round(p.y)+'px'
+    button.classList.toggle('below',down)
+  }
+}
+
+export function updatePins(totals,feeds){
+  for(const area of areas){
+    const el=$('pin-'+area.id)
+    const total=feeds[area.id]?totals[area.id].toLocaleString(document.documentElement.lang):'…'
+    el.querySelector('b').textContent=total
+    el.title=area.name+' · '+total+tr(' Fahrten anzeigen',' trips, zoom in')
+  }
+}
+
 let lastFrame=0
 function draw(stamp){
   requestAnimationFrame(draw)
@@ -375,15 +417,25 @@ function draw(stamp){
   hitAreas=[]
   const zoom=getZoom()
   const time=now()
+  areaPins(zoom)
   drawStations(zoom)
   const visible=[]
   const occupied=[]
+  const bounds=getBounds()
   for(const ride of vehicles) {
     if(mode!=='ride' && mode!=='line' && !filters.has(ride.Mode)) continue
     const pos=position(ride,time)
     if(!pos) continue
+    const [lat,lon]=pos.point
+    if(lat<bounds.getSouth() || lat>bounds.getNorth() || lon<bounds.getWest() || lon>bounds.getEast()) continue
     const p=project(pos.point)
     if(!inView(p)) continue
+    if(zoom<9.5 && mode==='all'){
+      const color=modes[ride.Mode].color
+      circle(p,zoom<8?2.45:3.3,pos.next.Live?color:'#fff',pos.next.Live?'#fff':color,pos.next.Live ? .65 : 1.3)
+      hitAreas.push({ride,next:pos.next,x:p.x,y:p.y,rx:5,ry:5})
+      continue
+    }
     const small=zoom<11.8 || (zoom<15.5 && occupied.some(q=>Math.abs(q.x-p.x)<39 && Math.abs(q.y-p.y)<26))
     if(!small) occupied.push(p)
     visible.push({ride,pos,p,small})

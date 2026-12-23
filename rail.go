@@ -12,10 +12,29 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Translate the national feed's gtfs.de identifiers to hvv IDs. Keep only
-// the regional timetable trips that touch the Hamburg area for translation.
+// Retain national rail trips for translating hvv updates and supplementing
+// the VBN timetable, which omits several regional rail operators.
 type RailIndex struct {
-	trips map[string]*Trip
+	trips  map[string]*Trip
+	bremen map[string]*Trip
+}
+
+// Include trains serving the main hubs and shorter workings in the Bremen
+// region. The nationwide regional rail feed has no VBN fare zone column.
+func bremenRailStop(p *Platform) bool {
+	if p.pos[0] < 52.75 || p.pos[0] > 53.65 || p.pos[1] < 7.95 || p.pos[1] > 9.5 {
+		return false
+	}
+	if strings.HasPrefix(p.name, "Bremen") || strings.HasPrefix(p.name, "Bremerhaven") {
+		return true
+	}
+	switch p.name {
+	case "Oldenburg(Oldb) Hbf", "Oldenburg(Oldb)Hbf", "Bad Zwischenahn",
+		"Verden(Aller)", "Rotenburg(Wümme)", "Delmenhorst", "Osterholz-Scharmbeck",
+		"Syke", "Twistringen", "Hude", "Hude(Oldb)", "Nordenham", "Wildeshausen":
+		return true
+	}
+	return false
 }
 
 func loadRail(path string) (*RailIndex, error) {
@@ -37,25 +56,40 @@ func loadRail(path string) (*RailIndex, error) {
 	routes := map[string]Route{}
 	err = a.read("routes", "route_id route_short_name", func(r []string) {
 		if r[1] != "" {
-			routes[r[0]] = Route{id: r[0], line: strings.ReplaceAll(r[1], " ", "")}
+			line := strings.ReplaceAll(r[1], " ", "")
+			mode := "rail"
+			if strings.HasPrefix(line, "RS") {
+				mode = "s"
+			}
+			routes[r[0]] = Route{id: r[0], line: line, mode: mode}
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
 	stops := map[string]*Platform{}
-	err = a.read("stops", "stop_id stop_lat stop_lon", func(r []string) {
-		stops[r[0]] = &Platform{id: r[0], pos: point(r[1], r[2])}
+	hamburg := map[string]bool{}
+	err = a.read("stops", "stop_id stop_lat stop_lon stop_name parent_station", func(r []string) {
+		group := r[4]
+		if group == "" {
+			group = r[0]
+		}
+		p := &Platform{id: r[0], pos: point(r[1], r[2]), name: r[3], group: group, station: -1}
+		p.inCity = bremenRailStop(p)
+		stops[r[0]] = p
+		if p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
+			hamburg[r[0]] = true
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	// Index local IDs first so only their complete stop sequences (including
-	// calls outside Hamburg) are held in memory. Row order is unspecified.
+	// calls outside both regions) are held in memory. Row order is unspecified.
 	local := map[string]*Trip{}
 	err = a.read("stop_times", "trip_id stop_id", func(r []string) {
-		if p := stops[r[1]]; p != nil && p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
+		if p := stops[r[1]]; p != nil && (p.inCity || hamburg[r[1]]) {
 			local[r[0]] = nil
 		}
 	})
@@ -74,7 +108,7 @@ func loadRail(path string) (*RailIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = a.read("stop_times", "trip_id stop_id stop_sequence arrival_time departure_time", func(r []string) {
+	err = a.read("stop_times", "trip_id stop_id stop_sequence arrival_time departure_time pickup_type drop_off_type", func(r []string) {
 		trip := local[r[0]]
 		if trip == nil {
 			return
@@ -85,19 +119,78 @@ func loadRail(path string) (*RailIndex, error) {
 			delete(local, r[0])
 			return
 		}
-		trip.times = append(trip.times, Timing{stop: stop, seq: uint16(number(r[2])), arr: arr, dep: dep})
+		trip.times = append(trip.times, Timing{stop: stop, seq: uint16(number(r[2])), arr: arr, dep: dep, noBoard: r[5] == "1", noAlight: r[6] == "1"})
 	})
 	if err != nil {
 		return nil, err
 	}
 	maps.DeleteFunc(local, func(_ string, t *Trip) bool { return t == nil || len(t.times) < 2 })
 	if len(local) == 0 {
-		return nil, fmt.Errorf("keine Hamburger Bahnfahrten im Regionalfahrplan")
+		return nil, fmt.Errorf("keine passenden Bahnfahrten im Regionalfahrplan")
 	}
-	for _, t := range local {
+	bremen := map[string]*Trip{}
+	for id, t := range local {
 		slices.SortFunc(t.times, func(a, b Timing) int { return int(a.seq) - int(b.seq) })
+		// RE4/RB41 services reaching Hamburg already have shapes in hvv.
+		if !slices.ContainsFunc(t.times, func(c Timing) bool { return hamburg[c.stop.id] }) {
+			bremen[id] = t
+			delete(local, id)
+		}
 	}
-	return &RailIndex{trips: local}, nil
+	return &RailIndex{trips: local, bremen: bremen}, nil
+}
+
+// Keep GTFS.DE IDs separate from VBN IDs. Network indexing mutates platform
+// and path data, so do not give it the shared reference timetable.
+func (index *RailIndex) bremenTrips() []*Trip {
+	platforms := map[*Platform]*Platform{}
+	trips := make([]*Trip, 0, len(index.bremen))
+	for _, id := range slices.Sorted(maps.Keys(index.bremen)) {
+		t := *index.bremen[id]
+		t.id = "rv:" + id
+		t.shape = "rv:" + t.route.id
+		t.times = slices.Clone(t.times)
+		for i, c := range t.times {
+			if platforms[c.stop] == nil {
+				p := *c.stop
+				p.id = "rv:" + p.id
+				p.group = "rv:" + p.group
+				if p.name == "Bremen Hbf" {
+					p.name = "Bremen Hauptbahnhof"
+				}
+				platforms[c.stop] = &p
+			}
+			t.times[i].stop = platforms[c.stop]
+		}
+		t.head = t.times[len(t.times)-1].stop.name
+		trips = append(trips, &t)
+	}
+	return trips
+}
+
+func (index *RailIndex) bremenUpdates(rt *Realtime) map[string]*Update {
+	updates := map[string]*Update{}
+	for key, u := range rt.Updates {
+		date, id, _ := strings.Cut(key, "/")
+		t := index.bremen[id]
+		if t == nil || !u.Matches(t.route.id) {
+			continue
+		}
+		day, err := time.Parse("20060102", date)
+		if err != nil || !t.service.active(date, day.Weekday()) {
+			continue
+		}
+		// Validate the national trip, including its original stop sequence,
+		// before prefixing IDs on the independent copy.
+		if translated := railUpdate(u, t, t); translated != nil {
+			translated.trip.Trip.TripId = proto.String("rv:" + id)
+			for _, st := range translated.trip.StopTimeUpdate {
+				st.StopId = proto.String("rv:" + st.GetStopId())
+			}
+			updates[date+"/rv:"+id] = translated
+		}
+	}
+	return updates
 }
 
 // gtfs.de reports whole minutes while hvv can use seconds. Require both

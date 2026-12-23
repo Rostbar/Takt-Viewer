@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const agentName = "Takt/2.0 (local public transport map)"
+const agentName = "Takt/3.0 (local public transport map)"
 const hvvCatalog = "https://suche.transparenz.hamburg.de/api/3/action/package_search?q=title%3AFahrplandaten%20AND%20title%3AGTFS%20AND%20title%3Ahvv&rows=3&sort=metadata_modified%20desc"
 const hvvFallback = "https://daten.transparenz.hamburg.de/Dataport.HmbTG.ZS.Webservice.GetRessource100/GetRessource100.svc/c603e49c-643d-41dd-94b3-4d0524b08d34/Upload__hvv_Rohdaten_GTFS_Fpl_20261222.ZIP"
 
@@ -115,7 +115,7 @@ func (d dataset[T]) download() (*T, error) {
 
 func (d dataset[T]) load() (*T, error) {
 	file, err := os.Stat(d.path)
-	if err == nil && time.Since(file.ModTime()) < 24*time.Hour {
+	if err == nil && file.ModTime().In(berlin).Format("20060102") == time.Now().In(berlin).Format("20060102") {
 		if n, err := d.parse(d.path); err == nil {
 			return n, nil
 		}

@@ -12,7 +12,8 @@ import (
 type City struct {
 	name     string
 	schedule dataset[Network]
-	rail     *dataset[RailIndex]
+	rail     *railSource
+	isBremen bool
 	feedURL  string
 
 	start       sync.Once
@@ -23,9 +24,17 @@ type City struct {
 type Cities map[string]*City
 
 func newCities(dir string) Cities {
+	rail := &railSource{file: dataset[RailIndex]{filepath.Join(dir, "rv.zip"), func() string { return "https://download.gtfs.de/germany/rv_free/latest.zip" }, loadRail}}
 	schedule := func(file, prefix string, address func() string) dataset[Network] {
 		return dataset[Network]{filepath.Join(dir, file), address, func(path string) (*Network, error) {
-			return loadNetwork(path, prefix)
+			if prefix == "VBN" {
+				index, err := rail.index()
+				if err != nil {
+					log.Println("Bremen Regionalverkehr:", err)
+				}
+				return loadNetwork(path, prefix, index)
+			}
+			return loadNetwork(path, prefix, nil)
 		}}
 	}
 	return Cities{
@@ -37,13 +46,18 @@ func newCities(dir string) Cities {
 		"hamburg": {
 			name:     "Hamburg",
 			schedule: schedule("hvv.zip", "de:02000:", latestHVV),
-			rail:     &dataset[RailIndex]{filepath.Join(dir, "rv.zip"), func() string { return "https://download.gtfs.de/germany/rv_free/latest.zip" }, loadRail},
-			feedURL:  "https://realtime.gtfs.de/realtime-free.pb",
+			rail:     rail,
+		},
+		"bremen": {
+			name: "Bremen", isBremen: true,
+			schedule: schedule("vbn.zip", "VBN", func() string { return "https://api.transitous.org/gtfs/de_VBN.gtfs.zip" }),
+			feedURL:  "https://gtfsr.vbn.de/gtfsr_connect.bin",
+			rail:     rail,
 		},
 	}
 }
 
-// A city starts on first use. Multiple tabs can follow different networks.
+// Each network loads and refreshes independently.
 func (c *City) run() {
 	for {
 		n, err := c.schedule.load()
@@ -55,7 +69,12 @@ func (c *City) run() {
 		log.Println(c.name, "Fahrplan nicht verfügbar. Neuer Versuch in einer Minute.", err)
 		time.Sleep(time.Minute)
 	}
-	go c.pollRealtime()
+	if c.feedURL != "" {
+		go c.pollRealtime()
+	}
+	if c.rail != nil {
+		go c.pollRail()
+	}
 	runtime.GC()
 	for range time.Tick(24 * time.Hour) {
 		updated, err := c.schedule.download()
@@ -67,46 +86,104 @@ func (c *City) run() {
 	}
 }
 
+func (c *City) activeNetwork() *Network {
+	for time.Now().Unix()-c.lastRequest.Load() > 120 {
+		time.Sleep(3 * time.Second)
+	}
+	return c.network.Load()
+}
+
 func (c *City) pollRealtime() {
 	var previous *Network
-	var rail *RailIndex
-	var refreshRail time.Time
 	var tag string
+	interval := 25 * time.Second
+	if c.isBremen {
+		interval = time.Minute
+	}
 	for {
-		if time.Now().Unix()-c.lastRequest.Load() > 120 {
-			time.Sleep(3 * time.Second)
-			continue
-		}
-		n := c.network.Load()
+		n := c.activeNetwork()
 		if n != previous {
 			tag, previous = "", n
-		}
-		if c.rail != nil && time.Now().After(refreshRail) {
-			next, err := c.rail.load()
-			if err != nil {
-				log.Println(c.name, "Bahnfahrplan:", err)
-				refreshRail = time.Now().Add(5 * time.Minute)
-			} else {
-				rail, tag = next, ""
-				refreshRail = time.Now().Add(24 * time.Hour)
-			}
-		}
-		if c.rail != nil && rail == nil {
-			time.Sleep(30 * time.Second)
-			continue
 		}
 		data, next, err := fetchRealtime(c.feedURL, tag)
 		if err != nil {
 			log.Println(c.name, "Echtzeit:", err)
 		} else if data != nil {
-			if rail != nil {
-				data = rail.match(n, data)
-				if len(data.Updates) == 0 {
-					data = nil
-				}
+			if c.isBremen {
+				data = n.matchVBN(data)
 			}
 			n.realtime.Store(data)
 			tag = next
+		}
+		time.Sleep(interval)
+	}
+}
+
+// Both cities use the same national feed. Share downloads and keep the
+// static index used for Bremen IDs tied to that network's release.
+type railSource struct {
+	file     dataset[RailIndex]
+	indexMu  sync.Mutex
+	loaded   time.Time
+	cache    *RailIndex
+	feedMu   sync.Mutex
+	polled   time.Time
+	tag      string
+	realtime *Realtime
+}
+
+func (s *railSource) index() (*RailIndex, error) {
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	if s.cache == nil || time.Since(s.loaded) >= 24*time.Hour {
+		data, err := s.file.load()
+		if err != nil {
+			return s.cache, err
+		}
+		s.cache, s.loaded = data, time.Now()
+	}
+	return s.cache, nil
+}
+
+func (s *railSource) latest() *Realtime {
+	s.feedMu.Lock()
+	defer s.feedMu.Unlock()
+	if time.Since(s.polled) > 20*time.Second {
+		data, tag, err := fetchRealtime("https://realtime.gtfs.de/realtime-free.pb", s.tag)
+		s.polled = time.Now()
+		if err != nil {
+			log.Println("GTFS.DE:", err)
+		} else if data != nil {
+			s.realtime, s.tag = data, tag
+		}
+	}
+	return s.realtime
+}
+
+func (c *City) pollRail() {
+	for {
+		n := c.activeNetwork()
+		index := n.rail
+		if !c.isBremen {
+			var err error
+			index, err = c.rail.index()
+			if err != nil {
+				log.Println(c.name, "Regionalfahrplan:", err)
+			}
+		}
+		if index != nil {
+			if rt := c.rail.latest(); fresh(rt) {
+				var matched *Realtime
+				if c.isBremen {
+					matched = &Realtime{Timestamp: rt.Timestamp, Updates: index.bremenUpdates(rt)}
+				} else {
+					matched = index.match(n, rt)
+				}
+				if len(matched.Updates) == 0 {
+					matched = nil
+				}
+				n.regional.Store(matched)
+			}
 		}
 		time.Sleep(25 * time.Second)
 	}

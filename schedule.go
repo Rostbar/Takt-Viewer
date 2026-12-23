@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,9 +17,10 @@ import (
 type Point [2]float64
 
 type Station struct {
-	Name  string
-	Point Point
-	Modes []string
+	Name   string
+	Region string
+	Point  Point
+	Modes  []string
 }
 
 type Call struct {
@@ -83,9 +85,12 @@ type Trip struct {
 
 type Network struct {
 	realtime atomic.Pointer[Realtime]
+	regional atomic.Pointer[Realtime]
+	rail     *RailIndex
 	stations []Station
 	trips    []*Trip
 	version  string
+	revision string
 }
 
 type archive map[string]*zip.File
@@ -151,6 +156,9 @@ func point(lat, lon string) Point {
 }
 
 func cleanName(name string) string {
+	if name == "Bremen Hbf" {
+		return "Bremen Hauptbahnhof"
+	}
 	name = strings.TrimSuffix(name, " (Berlin)")
 	return strings.TrimPrefix(name, "Berlin, ")
 }
@@ -189,7 +197,7 @@ func (a archive) loadTrips() (map[string]*Trip, error) {
 	modes := map[string]string{
 		"3": "bus", "700": "bus", "0": "tram", "900": "tram", "1": "u", "400": "u",
 		"109": "s", "2": "rail", "100": "rail", "106": "rail",
-		"402": "u", "702": "bus", "1200": "ferry",
+		"402": "u", "702": "bus", "1200": "ferry", "4": "ferry", "715": "bus",
 	}
 	routes := map[string]Route{}
 	err = a.read("routes", "route_id route_short_name route_type", func(r []string) {
@@ -217,13 +225,23 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 		return nil, err
 	}
 	stops := make(map[string]*Platform)
-	err = a.read("stops", "stop_id stop_name stop_lat stop_lon parent_station", func(r []string) {
+	columns := "stop_id stop_name stop_lat stop_lon parent_station"
+	if stopPrefix == "VBN" {
+		columns += " zone_id"
+	}
+	err = a.read("stops", columns, func(r []string) {
 		group := r[4]
 		if group == "" {
 			parts := strings.SplitN(r[0], ":", 4)
 			group = strings.Join(parts[:min(3, len(parts))], ":") + "|" + r[1]
 		}
-		stops[r[0]] = &Platform{id: r[0], group: group, name: cleanName(r[1]), pos: point(r[2], r[3]), station: -1, inCity: strings.HasPrefix(r[0], stopPrefix)}
+		pos := point(r[2], r[3])
+		local := strings.HasPrefix(r[0], stopPrefix)
+		if stopPrefix == "VBN" {
+			// VBN tariff tokens also occur on isolated, distant stops in the statewide file.
+			local = pos[0] >= 52.3 && pos[0] <= 53.82 && pos[1] >= 7.55 && pos[1] <= 9.85 && slices.Contains(strings.Split(r[5], "|"), "VBN-VBN")
+		}
+		stops[r[0]] = &Platform{id: r[0], group: group, name: cleanName(r[1]), pos: pos, station: -1, inCity: local}
 	})
 	if err != nil {
 		return nil, err
@@ -319,6 +337,16 @@ func sameStops(a, b []Timing) bool {
 func (net *Network) linkPaths(shapes map[string][]Point) {
 	examples := map[string][]*Trip{}
 	for _, t := range net.trips {
+		if t.shape == "" {
+			// Trips without route geometry use the ordered stops directly.
+			points := make([]Point, len(t.times))
+			indices := make([]int, len(t.times))
+			for i, c := range t.times {
+				points[i], indices[i] = c.stop.pos, i
+			}
+			t.path = &Path{points, indices}
+			continue
+		}
 		for _, prev := range examples[t.shape] {
 			if sameStops(t.times, prev.times) {
 				t.path = prev.path
@@ -338,7 +366,7 @@ func (net *Network) linkPaths(shapes map[string][]Point) {
 	}
 }
 
-func loadNetwork(filename, stopPrefix string) (*Network, error) {
+func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error) {
 	z, err := zip.OpenReader(filename)
 	if err != nil {
 		return nil, err
@@ -384,7 +412,27 @@ func loadNetwork(filename, stopPrefix string) (*Network, error) {
 	if len(trips) == 0 {
 		return nil, fmt.Errorf("keine Fahrten im Stadtgebiet")
 	}
-	net := &Network{trips: trips, version: a["trips.txt"].Modified.Format("02.01.2006")}
+	if rail != nil {
+		trains := rail.bremenTrips()
+		lines := map[string]bool{}
+		for _, t := range trains {
+			lines[strings.ReplaceAll(t.route.line, " ", "")] = true
+		}
+		trips = slices.DeleteFunc(trips, func(t *Trip) bool {
+			return (t.route.mode == "rail" || t.route.mode == "s") && lines[strings.ReplaceAll(t.route.line, " ", "")]
+		})
+		trips = append(trips, trains...)
+	}
+	modified := a["trips.txt"].Modified
+	// Some repackaged archives omit ZIP timestamps. Use the date of the
+	// cached download instead of the ZIP epoch in that case.
+	if modified.Year() < 2000 {
+		if info, err := os.Stat(filename); err == nil {
+			modified = info.ModTime()
+		}
+	}
+	net := &Network{trips: trips, rail: rail, version: modified.Format("02.01.2006"),
+		revision: fmt.Sprintf("%x-%x", a["stop_times.txt"].CRC32, a["stops.txt"].CRC32)}
 	net.indexStations()
 	net.linkPaths(shapes)
 	return net, nil

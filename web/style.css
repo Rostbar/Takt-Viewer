@@ -5,6 +5,20 @@ body,h2,h3,p{margin:0}
 body{background:#eeefea;overflow:hidden}
 main,#map,#traffic{position:fixed;inset:0;width:100%;height:100%}
 #map{isolation:isolate;z-index:0}
+#cities{position:fixed;inset:0;pointer-events:none;z-index:2}
+.areaPin{position:absolute;transform:translate(-50%,calc(-100% - 25px));pointer-events:auto;font-size:15px;letter-spacing:-.3px;font-weight:800;border-radius:13px;padding:8px 8px 8px 13px;gap:7px;box-shadow:0 2px 6px #131c2b26,0 7px 25px #26344726}
+.areaPin.below{transform:translate(-50%,25px)}
+.areaPin:after{content:'';position:absolute;top:100%;height:22px;border-left:2px solid #222831;left:50%}
+.areaPin.below:after{top:auto;bottom:100%}
+.areaPin b{background:var(--yellow);padding:3px 6px;border-radius:7px;font-size:12px;line-height:1.3}
+.areaPin svg{width:15px;height:15px}
+.areaPin:hover{background:#24272e;color:#fff}
+.areaPin:hover b{color:#191c22}
+.suggest small{font-weight:550;color:#616c79;display:block;font-size:11px}
+#about #summary{white-space:pre-line}
+#summary strong{color:var(--ink)}
+#summary small{font-size:12px;font-weight:500;display:block}
+#summary small+strong{display:inline-block;margin-top:8px}
 #traffic{z-index:1;pointer-events:none}
 #map .maplibregl-canvas,#map.leaflet-grab{cursor:var(--pointer,grab)}
 #map.raster .leaflet-tile-pane{filter:saturate(.48) contrast(.88) brightness(1.09)}
@@ -26,7 +40,7 @@ header{padding:18px var(--pad) 16px;gap:4px}
 #brand{gap:7px;text-decoration:none}
 #brand strong{font-size:30px;font-weight:900;letter-spacing:-1.9px;line-height:1}
 .cityPicker{position:relative;margin-right:auto}
-#city{appearance:none;display:block;font:650 15px DM,Arial,sans-serif;letter-spacing:-.35px;padding:7px 23px 7px 8px;cursor:pointer;border:none;border-radius:10px;color:#444d5a;background:#f3f5f6}
+#city{appearance:none;display:block;font:650 14px DM,Arial,sans-serif;letter-spacing:-.35px;padding:7px 23px 7px 8px;cursor:pointer;border:none;border-radius:10px;color:#444d5a;background:#f3f5f6}
 #city:hover{background:#e8ebee}
 #city:focus-visible{outline:3px solid #2369d5}
 .cityPicker i{position:absolute;right:5px;top:50%;transform:translateY(-50%) rotate(180deg);pointer-events:none}
@@ -60,7 +74,7 @@ input:placeholder-shown+.clear{display:none}
 .groupTitle,.when{justify-content:space-between;margin:21px 0 10px}
 .link,.groupTitle>span{font-size:13px;color:var(--gray);font-weight:600}
 .link{border-radius:8px;text-decoration:underline;text-underline-offset:3px}
-.filter{width:calc(100% + 16px);margin:0 -8px;justify-content:flex-start;gap:12px;padding:8px;border-radius:10px;font-weight:600;font-size:15px;letter-spacing:-.25px;height:49px}
+.filter{width:calc(100% + 16px);margin:0 -8px;justify-content:flex-start;gap:12px;padding:8px;border-radius:10px;font-weight:600;font-size:15px;letter-spacing:-.25px;height:44px}
 .filter span:nth-child(2){margin-right:auto}
 .modeIcon,.stopIcon{height:30px;width:30px;display:grid;place-items:center;flex:none;border-radius:8px;font-size:22px;color:white;font-weight:850;font-family:DM,Arial,sans-serif}
 .modeIcon.s{border-radius:50%}
@@ -164,9 +178,12 @@ small{display:block;font-weight:500;font-size:12px;color:var(--gray);margin-top:
 }
 @media(max-width:720px){
   :root{--space:12px;--pad:16px}
+  .areaPin{font-size:13px;gap:4px;padding:6px 8px}
+  .areaPin svg{display:none}
+  .areaPin b{font-size:11px}
   #panel{width:calc(100% - 24px);top:auto;bottom:25px;max-height:50dvh;border-radius:19px}
   #panel[data-page="plan"],#panel[data-page="all"]:not(.collapsed){max-height:72dvh}
-  header{padding-block:12px;gap:7px}
+  header{padding-block:12px;gap:4px}
   #brand strong{font-size:26px}
   #brand img{width:32px;height:32px}
   #collapse svg{transform:rotate(180deg)}
