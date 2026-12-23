@@ -1,15 +1,16 @@
-# Takt · Berlin, Hamburg, Bremen & ICE
+# Takt · Berlin, Hamburg, Bremen, Cologne & ICE
 
-Takt is a public transport map and journey planner that runs on your Android device or computer. It shows Berlin, Hamburg and the Bremen region together. The desktop map also covers ICE services across Germany. Click a city on the map or use the menu next to the logo to zoom in. All three networks keep updating as you move around. The app supports German and English.
+Takt is a public transport map and journey planner that runs on your Android device or computer. The desktop map shows Berlin, Hamburg, Bremen and Cologne together with ICE services across Germany. Click a city on the map or use the menu next to the logo to zoom in. All networks keep updating as you move around. The app supports German and English.
 
 | Network | Services on the map | Predictions |
 | --- | --- | --- |
 | Berlin | Buses, trams, U-Bahn, S-Bahn and regional trains | Available VBB updates |
 | Hamburg | Buses including XpressBus, U-Bahn, S-Bahn, regional trains and ferries | Matching S-Bahn and regional rail updates |
 | Bremen region | Buses, trams, Regio-S-Bahn, regional trains and ferries | Available VBN and GTFS.DE updates |
+| Cologne (desktop) | Buses, KVB light rail, S-Bahn and regional trains | Matching GTFS.DE updates |
 | ICE (desktop) | ICE lines in the German long-distance feed, including cross-border stops | Matching GTFS.DE rail updates |
 
-Berlin and Hamburg include complete trips with at least one stop in the respective city. The Bremen area includes VBN services around Bremen, Oldenburg, Delmenhorst and Bremerhaven, plus regional trains serving local hubs. A vehicle can travel beyond these areas.
+Berlin, Hamburg and Cologne include complete trips with at least one stop in the respective city. The Cologne network includes routes continuing into the surrounding area. The Bremen area includes VBN services around Bremen, Oldenburg, Delmenhorst and Bremerhaven, plus regional trains serving local hubs. A vehicle can travel beyond these areas.
 
 ## Android
 
@@ -40,18 +41,20 @@ go build -o takt .
 
 On Windows, run `go build -o Takt.exe .` and double-click `Takt.exe`. The app opens [the local map](http://127.0.0.1:8765/) in your browser. On other platforms, open the link manually.
 
-Start with [all cities](http://127.0.0.1:8765/?city=all) or jump straight to [Berlin](http://127.0.0.1:8765/?city=berlin), [Hamburg](http://127.0.0.1:8765/?city=hamburg) or [Bremen](http://127.0.0.1:8765/?city=bremen). Choose [ICE map](http://127.0.0.1:8765/?city=ice) to see only ICE trains across Germany. Returning to a city restores your local transport filters. Takt remembers the last view in your browser.
+Start with [all cities](http://127.0.0.1:8765/?city=all) or jump straight to [Berlin](http://127.0.0.1:8765/?city=berlin), [Hamburg](http://127.0.0.1:8765/?city=hamburg), [Bremen](http://127.0.0.1:8765/?city=bremen) or [Cologne](http://127.0.0.1:8765/?city=koeln). Choose [ICE map](http://127.0.0.1:8765/?city=ice) to see only ICE trains across Germany. Returning to a city restores your local transport filters. Takt remembers the last view in your browser.
 
-The first visit downloads around 210 MB of compressed timetables into the local `data` folder next to the executable. Each network becomes available as it finishes loading. Allow some time and memory for processing the timetables. Map tiles, timetable refreshes and live predictions require internet access. No API key is required.
+The desktop app caches about 275 MB of compressed timetables in the `data` folder next to the executable. It checks for timetable updates daily. For Cologne bus and light rail predictions, the first run also downloads a national index of about 291 MB in the background. Takt retains only the VRS subset (about 9 MB) and uses conditional requests to avoid downloading unchanged data. Each network becomes available as it finishes loading. Allow some time and memory for processing the timetables. Map tiles, timetable refreshes and live predictions require internet access. No API key is required.
 
 ## Explore the network
 
 - Search across all networks by line or stop. Region labels distinguish identical line numbers.
+- Find Cologne stops using Köln, Koeln or Cologne. The tram filter includes KVB light rail.
 - Filter by transport mode. The city labels count local trips for each network, including trips outside the current view. ICEs have their own count across Germany. In the ICE-only view, stations served by ICE trains show ICE departures.
 - Click the status indicator to see prediction coverage and data timestamps for each network.
 - Select a vehicle to isolate its route, stops, predicted times and delays.
 - Select a stop to see departures or use it as the start or end of a journey.
-- Choose **Plan a route** to compare connections with up to three transfers. Short walks use straight-line distance estimates. The planner can find trips across networks when the available routes connect, such as Bremen to Hamburg on RE4 or RB41. The planner searches a four-hour window and includes ICE trips even if both endpoints are local stops. It can combine an S-Bahn, an ICE and another local train. Check actual transfer times and ticket requirements with the operator.
+- Click the star at a stop to save it. The star next to Search opens your favorites, where you can open a departure board or remove a stop. Empty origin and destination fields also suggest your favorites. Favorites stay in the current browser profile at this address. They are stored by name and location so timetable updates can change internal IDs without losing the saved stops.
+- Choose **Plan a route** to compare connections with up to three transfers. Short walks use straight-line distance estimates. The planner can find trips across networks when the available routes connect, such as Bremen to Hamburg on RE4 or RB41. The planner searches a four-hour window (eight hours for stops more than 300 km apart) and includes ICE trips even if both endpoints are local stops. It can combine an S-Bahn, an ICE and another local train. Check actual transfer times and ticket requirements with the operator.
 
 ## How positions are estimated
 
@@ -60,6 +63,8 @@ Takt estimates positions by interpolating along the route between the previous d
 ICE labels such as **ICE 28** identify lines. Several individual trains can share a label. Select a marker to see the specific trip, destination and stops. Takt validates predictions against the route, service day, trip and stop order. Without a matching update it uses scheduled times.
 
 The free long-distance timetable omits track geometry. Takt estimates each leg using a simplified graph of OpenStreetMap railway tracks, preferring tracks tagged for the same ICE line. Dashed ICE segments mark straight-line estimates where a plausible path is missing. The graph cannot identify actual diversions or individual tracks in a station. The positions are estimates without onboard GPS.
+
+Cologne uses VRS timetables and route geometry. Takt matches the GTFS.DE local and regional timetables to VRS trips using service date, line, stop order, location and time. Only unambiguous matches receive predictions. Local timetables remain usable while this data loads.
 
 Hamburg uses the hvv timetable and route geometry. To translate GTFS.DE rail updates to hvv trips, Takt checks the line, service date, stop order, coordinates and scheduled times. Ambiguous matches are discarded. Buses, U-Bahn trains and ferries in Hamburg use the timetable. If the real-time feed is unavailable or more than three minutes old, the map falls back to the timetable.
 
@@ -73,7 +78,9 @@ Hamburg timetable and routes adapted from [Hamburger Verkehrsverbund GmbH, via T
 
 Bremen timetable adapted from the [VBN feed distributed by Transitous](https://github.com/public-transport/transitous/blob/main/feeds/de.json) and [real-time updates from Verkehrsverbund Bremen/Niedersachsen](https://www.vbn.de/service/entwicklerinfos/open-data-und-open-service) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The regional rail timetable and predictions come from GTFS.DE under the licenses above.
 
-The ICE timetable is adapted from [GTFS.DE long-distance data based on DELFI](https://gtfs.de/de/feeds/de_fv/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The same [GTFS.DE predictions](https://gtfs.de/de/realtime/) serve Hamburg, Bremen and ICE under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+Cologne timetable and routes adapted from [Verkehrsverbund Rhein-Sieg GmbH / go.Rheinland](https://www.vrs.de/fuer-unternehmen/open-data-service) under [dl-de/zero-2-0](https://www.govdata.de/dl-de/zero-2-0). Prediction matching uses [GTFS.DE local transport data based on DELFI](https://gtfs.de/de/feeds/de_nv/) and the regional timetable under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The ICE timetable is adapted from [GTFS.DE long-distance data based on DELFI](https://gtfs.de/de/feeds/de_fv/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The same [GTFS.DE predictions](https://gtfs.de/de/realtime/) serve Hamburg, Bremen, Cologne and ICE under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 The independent [track graph](tracks/ice.json.gz) is adapted from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). It contains simplified railway segments from ICE and other long-distance route relations, including shared tracks. The graph is bundled with the executable. To regenerate it, export the two Overpass queries in [tracks/prepare.py](tracks/prepare.py) as JSON and run `python tracks/prepare.py ice.json other.json` before building.
 

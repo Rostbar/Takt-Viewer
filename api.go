@@ -178,7 +178,12 @@ type TravelLeg struct {
 
 func journeys(net *mapView, from, to, depart int) [][]TravelLeg {
 	// ICE can connect two local endpoints even when neither is an ICE station.
-	rides := net.window(depart, depart+4*3600)
+	hours := 4
+	// Allow time for onward local connections on longer ICE journeys.
+	if meters(net.stations[from].Point, net.stations[to].Point) > 300000 {
+		hours = 8
+	}
+	rides := net.window(depart, depart+hours*3600)
 	results := [][]TravelLeg{}
 	for _, itinerary := range plan(net.stations, rides, from, to, depart) {
 		var parts []TravelLeg

@@ -33,7 +33,7 @@ type mapView struct {
 func (cities Cities) snapshot(key string) *mapView {
 	keys := []string{key}
 	if key == "all" {
-		keys = []string{"berlin", "hamburg", "bremen", "ice"}
+		keys = []string{"berlin", "hamburg", "bremen", "koeln", "ice"}
 	}
 	view := &mapView{feeds: make(map[string]feedStatus), shared: map[int][]string{}}
 	byName := map[string][]int{}

@@ -4,14 +4,15 @@ let lang = localStorage.getItem('takt-lang') || locale
 export const cities = {
   berlin: {id:'berlin', name:'Berlin', center:[52.5188,13.395]},
   hamburg: {id:'hamburg', name:'Hamburg', center:[53.551,9.992]},
-  bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]}
+  bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]},
+  koeln: {id:'koeln', get name(){return tr('Köln','Cologne')}, center:[50.9403,6.956]}
 }
 // The long-distance network has a map view but no city pin.
 export const networks = {
   ...cities,
   ice: {id:'ice', get name(){return tr('Deutschland','Germany')}, center:[51.1,10.45], bounds:[[47.25,5.85],[55.05,15.1]]}
 }
-const overview = {id:'all',center:[53.11,11.06],bounds:[[52.21,7.77],[53.95,13.98]]}
+const overview = {id:'all',center:[52.25,10.38],bounds:[[50.55,6.15],[54.1,14.22]]}
 const picker = document.getElementById('city')
 export let city
 export function chooseCity(id) {
@@ -31,8 +32,8 @@ export function tr(de,en) {
 
 function initLanguage() {
   document.documentElement.lang = lang
-  document.title = tr('Takt · Berlin, Hamburg, Bremen und ICE','Takt · Berlin, Hamburg, Bremen and ICE')
-  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen und das ICE-Netz','Berlin, Hamburg, Bremen and the ICE network'))
+  document.title = tr('Takt · Berlin, Hamburg, Bremen, Köln und ICE','Takt · Berlin, Hamburg, Bremen, Cologne and ICE')
+  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Köln und das ICE-Netz','Berlin, Hamburg, Bremen, Cologne and the ICE network'))
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue
@@ -67,13 +68,14 @@ export const modes = {
   bus: {name: 'Bus', color:'#8250bb'},
   u: {name:'U-Bahn', color:'#1260c9'},
   s: {name:'S-Bahn', color:'#078447'},
-  tram: {name:'Tram', color:'#d72c49'},
+  tram: {get name(){return tr('Tram / Stadtbahn','Tram / light rail')}, color:'#d72c49'},
   ferry: {get name(){return tr('Fähre','Ferry')}, color:'#007e90'},
   rail: {get name(){return tr('Regionalbahn','Regional rail')}, color:'#cf590c'},
   ice: {get name(){return tr('ICE · Fernverkehr','ICE · High-speed rail')}, color:'#172e50'}
 }
 
 const paths = {
+  star:'M12 2.5l2.95 6 6.62.97-4.8 4.68 1.14 6.6-5.91-3.12-5.91 3.12 1.14-6.6-4.8-4.68 6.62-.97z',
   ferry:'M4 17l-2-5 10-4 10 4-2 5M6 10V5h12v5M10 5V2h4v3m-2 3v9M2 20q2 2 5 0t5 0 5 0 5 0',
   up:'M6 15l6-6 6 6',
   right:'M9 6l6 6-6 6',

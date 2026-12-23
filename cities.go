@@ -10,12 +10,13 @@ import (
 )
 
 type City struct {
-	name     string
-	schedule dataset[Network]
-	rail     *railSource
-	isBremen bool
-	isICE    bool
-	feedURL  string
+	name      string
+	schedule  dataset[Network]
+	rail      *railSource
+	isBremen  bool
+	isICE     bool
+	isCologne bool
+	feedURL   string
 
 	start       sync.Once
 	network     atomic.Pointer[Network]
@@ -42,6 +43,10 @@ func newCities(dir string) Cities {
 		"ice": {
 			name: "ICE", isICE: true, rail: rail,
 			schedule: dataset[Network]{filepath.Join(dir, "fv.zip"), func() string { return "https://download.gtfs.de/germany/fv_free/latest.zip" }, loadICE},
+		},
+		"koeln": {
+			name: "Köln", isCologne: true, rail: rail,
+			schedule: schedule("vrs.zip", colognePrefix, func() string { return "https://download.vrs.de/gtfs/google_transit_goR.zip" }),
 		},
 		"berlin": {
 			name:     "Berlin",
@@ -86,6 +91,9 @@ func (c *City) run() {
 		}
 		log.Println(c.name, "Fahrplan nicht verfügbar. Neuer Versuch in einer Minute.", err)
 		time.Sleep(time.Minute)
+	}
+	if c.isCologne && runtime.GOOS != "android" {
+		go c.pollCologne()
 	}
 	if c.feedURL != "" {
 		go c.pollRealtime()
@@ -137,7 +145,7 @@ func (c *City) pollRealtime() {
 	}
 }
 
-// Share the national feed between ICE, Hamburg and Bremen. Keep the
+// Share the national feed between ICE, Hamburg, Bremen and Cologne. Keep the
 // static index used for Bremen IDs tied to that network's release.
 type railSource struct {
 	file     dataset[RailIndex]
@@ -199,9 +207,12 @@ func (c *City) pollRail() {
 		if index != nil {
 			if rt := c.rail.latest(); fresh(rt) {
 				var matched *Realtime
-				if c.isBremen {
+				switch {
+				case c.isBremen:
 					matched = &Realtime{Timestamp: rt.Timestamp, Updates: index.bremenUpdates(rt)}
-				} else {
+				case c.isCologne:
+					matched = matchNational(index.cologne, n, rt, false)
+				default:
 					matched = index.match(n, rt)
 				}
 				if len(matched.Updates) == 0 {

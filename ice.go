@@ -8,7 +8,7 @@ import (
 )
 
 func loadICE(path string) (*Network, error) {
-	table, err := readRail(path, true)
+	table, err := readNational(path, longDistance)
 	if err != nil {
 		return nil, err
 	}

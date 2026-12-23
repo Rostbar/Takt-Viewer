@@ -411,6 +411,7 @@ export function updatePins(totals,feeds){
   for(const area of areas){
     const el=$('pin-'+area.id)
     const total=feeds[area.id]?totals[area.id].toLocaleString(document.documentElement.lang):'…'
+    if(el.firstChild.textContent.trim()!==area.name) el.firstChild.textContent=area.name+' '
     el.querySelector('b').textContent=total
     el.title=area.name+' · '+total+tr(' Fahrten anzeigen',' trips, zoom in')
   }

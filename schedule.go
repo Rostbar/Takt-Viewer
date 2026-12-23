@@ -228,7 +228,7 @@ func (a archive) countStops(stops map[string]*Platform) (map[string]int, error) 
 	return local, nil
 }
 
-func (a archive) loadTrips(counts map[string]int) (map[string]*Trip, error) {
+func (a archive) loadTrips(counts map[string]int, vrs bool) (map[string]*Trip, error) {
 	services, err := a.services()
 	if err != nil {
 		return nil, err
@@ -239,9 +239,22 @@ func (a archive) loadTrips(counts map[string]int) (map[string]*Trip, error) {
 		"402": "u", "702": "bus", "1200": "ferry", "4": "ferry", "715": "bus",
 	}
 	routes := map[string]Route{}
-	err = a.read("routes", "route_id route_short_name route_type", func(r []string) {
+	columns := "route_id route_short_name route_type"
+	if vrs {
+		columns += " route_long_name"
+	}
+	err = a.read("routes", columns, func(r []string) {
 		if mode := modes[r[2]]; mode != "" {
-			routes[r[0]] = Route{r[0], r[1], mode}
+			line := r[1]
+			if vrs {
+				if line == "" {
+					line = strings.TrimSuffix(r[3], " (RRX)")
+				}
+				if mode == "rail" && strings.HasPrefix(line, "S") {
+					mode = "s"
+				}
+			}
+			routes[r[0]] = Route{r[0], line, mode}
 		}
 	})
 	if err != nil {
@@ -300,11 +313,21 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 	if err != nil {
 		return nil, err
 	}
+	// VRS platform names include a platform number. Use the station's
+	// canonical name for search, favorites and the interchange with ICE.
+	vrs := stopPrefix == colognePrefix
+	if vrs {
+		for _, p := range stops {
+			if parent := stops[p.group]; parent != nil {
+				p.name = parent.name
+			}
+		}
+	}
 	counts, err := a.countStops(stops)
 	if err != nil {
 		return nil, err
 	}
-	trips, err := a.loadTrips(counts)
+	trips, err := a.loadTrips(counts, vrs)
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,6 @@
 import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city, networks, chooseCity } from './ui.js'
 import { initMap, updateMap, position, focusCity, updatePins } from './map.js'
+import { favoritesKey, loadFavorites, saveFavorites, resolveFavorites } from './favorites.js'
 
 const panel=$('panel')
 const content=$('content')
@@ -31,8 +32,9 @@ let page='all', selection=null, selectedLine=null, showStops=true, stations=[], 
 let lastSuccess=0, version='', requestID=0, noticeTimer, trips=[], selectedTrip=0
 let origin=null,destination=null,departure=''
 let searchIndex=[]
+let favorites=loadFavorites(),favoriteIDs=[],fromFavorites=false
 const count=n=>n.toLocaleString(tr('de-DE','en-GB'))
-const titleRow=(text,action='back')=>`<div class="titleRow"><button class="plain" id="back" aria-label="${tr('Zurück','Back')}">${icon(action)}</button><h2>${text}</h2></div>`
+const titleRow=(text,action='back',end='')=>`<div class="titleRow"><button class="plain" id="back" aria-label="${tr('Zurück','Back')}">${icon(action)}</button><h2>${text}</h2>${end}</div>`
 const queryInput=(id,placeholder,value='')=>`<div class="entry"><div class="field">${icon(id==='search'?'search':id==='start'?'center':'pin')}<input id="${id}" autocomplete="off" placeholder="${placeholder}" aria-label="${placeholder}" value="${esc(value)}"><button class="clear plain" aria-label="${tr('Löschen','Clear')}" type="button">${icon('close')}</button></div><div class="suggestions" hidden></div></div>`
 
 for(const el of document.querySelectorAll('[data-icon]')) el.innerHTML=icon(el.dataset.icon)
@@ -58,6 +60,7 @@ async function api(path) {
 
 function update(focus=false){
   let mode=page, list=vehicles, route=[]
+  if(page==='favorites') mode='all'
   if(page==='ride') list=selection?[selection]:[]
   if(page==='plan') {
     selection={from:origin,to:destination}
@@ -96,7 +99,10 @@ function home(focus=false){
   enter('all')
   selectedLine=null
   content.innerHTML=`
-    ${queryInput('search',tr('Linie oder Haltestelle suchen','Find a line or stop'))}
+    <div class="homeSearch">
+      ${queryInput('search',tr('Linie oder Haltestelle suchen','Find a line or stop'))}
+      ${starButton('favorites',tr('Favoriten','Favorites'))}
+    </div>
     <section class="filterList">
       <div class="groupTitle"><h3>${tr('Verkehrsmittel','Transport modes')}</h3><button class="link" id="toggleAll"></button></div>
       ${keys.map(k=>`<button class="filter" role="switch" id="mode-${k}">${modeIcon(k)} <span>${modeName(k)}</span><b id="count-${k}"></b><i class="toggle"></i></button>`).join('')}
@@ -104,6 +110,8 @@ function home(focus=false){
     </section>
     <button class="footnote" id="details">${icon('info')}<span id="total"></span>${icon('right')}</button>`
   search('search',id=>showStation(id),true)
+  $('favorites').onclick=showFavorites
+  syncFavoriteStar()
   $('toggleAll').onclick=()=>{
     if(filters.size===keys.length) filters.clear()
     else keys.forEach(k=>filters.add(k))
@@ -141,6 +149,62 @@ function counts(){
   $('total').textContent=count(n)+' '+tr('Fahrten gesamt · Positionen geschätzt','trips in total · Estimated positions')
 }
 
+function starButton(id,label,extra=''){
+  return `<button type="button" class="star" id="${id}" title="${label}" aria-label="${label}" ${extra}>${icon('star')}</button>`
+}
+function syncFavoriteStar(){
+  if(page==='all'){
+    $('favorites').classList.toggle('saved',favorites.length>0)
+  }else if(page==='station'){
+    const saved=favoriteIDs.includes(selection)
+    const button=$('favorite')
+    const label=saved?tr('Aus Favoriten entfernen','Remove from favorites'):tr('Zu Favoriten hinzufügen','Add to favorites')
+    button.title=label
+    button.setAttribute('aria-label',label)
+    button.setAttribute('aria-pressed',saved)
+  }
+}
+function changeFavorites(next){
+  if(!saveFavorites(next)){
+    notice(tr('Favoriten konnten nicht gespeichert werden.','Unable to save favorites.'))
+    return
+  }
+  notice(next.length>favorites.length?tr('Zu Favoriten hinzugefügt','Added to favorites'):tr('Aus Favoriten entfernt','Removed from favorites'))
+  reloadFavorites()
+}
+function reloadFavorites(){
+  favorites=loadFavorites()
+  favoriteIDs=resolveFavorites(favorites,stations)
+  if(page==='favorites') showFavorites()
+  else if(stations.length) syncFavoriteStar()
+}
+window.addEventListener('storage',e=>{
+  if(e.key===favoritesKey || e.key===null) reloadFavorites()
+})
+function showFavorites(){
+  enter('favorites')
+  content.innerHTML=titleRow(tr('Favoriten','Favorites'))+
+    (favorites.length?`<div class="favoriteList">${favorites.map((saved,i)=>{
+      const id=favoriteIDs[i], stop=stations[id]||saved
+      const area=networks[stop.Region]?.name
+      const status=id===null?tr('Derzeit nicht verfügbar','Currently unavailable'):''
+      const label=tr('Aus Favoriten entfernen','Remove from favorites')+' · '+esc(stop.Name)
+      return `<div class="favoriteRow">
+        <button class="openStop" ${id===null?'disabled':''}>
+          ${icon('pin')}<span>${esc(stop.Name)}<small>${esc([area,status].filter(Boolean).join(' · '))}</small></span>${icon('right')}
+        </button>
+        ${starButton('remove-'+i,label,'aria-pressed="true"')}
+      </div>`
+    }).join('')}</div>`:
+    `<p class="message">${tr('Öffne eine Haltestelle und tippe auf den Stern, um sie hier zu speichern.','Open a stop and tap the star to save it here.')}</p>`)
+  $('back').onclick=()=>{home();$('favorites').focus()}
+  content.querySelectorAll('.openStop').forEach((button,i)=>{
+    button.onclick=()=>showStation(favoriteIDs[i])
+    $('remove-'+i).onclick=()=>changeFavorites(favorites.filter((_,index)=>index!==i))
+  })
+  update()
+}
+
 function search(inputId,choose,includeLines=false){
   const field=$(inputId), wrap=field.closest('.entry')
   const box=wrap.querySelector('.suggestions')
@@ -149,8 +213,13 @@ function search(inputId,choose,includeLines=false){
   const render=()=>{
     const q=normalize(field.value)
     marked=0
-    box.hidden=!q
-    if(!q) return
+    if(!q){
+      items=favoriteIDs.filter(id=>id!==null).map(id=>searchIndex[id])
+      box.hidden=!items.length
+      renderItems()
+      return
+    }
+    box.hidden=false
     const lines=new Map()
     if(includeLines) for(const v of running()) {
       if(normalize(v.Line).startsWith(q)) lines.set(rideRegion(v)+'/'+v.Mode+'/'+v.Line,v)
@@ -164,8 +233,11 @@ function search(inputId,choose,includeLines=false){
     matches.sort((a,b)=>score(b)-score(a))
     const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||Number(rideRegion(b)===city.id)-Number(rideRegion(a)===city.id)||a.Line.localeCompare(b.Line))
     items=[...lineItems.slice(0,4),...matches.slice(0,9)]
-    box.innerHTML=items.map((s,i)=>`<button type="button" class="suggest ${i===0?'marked':''}">
-      ${s.Line?badge(s):icon('pin')}<span>${s.Mode==='ice'?tr('Fernverkehr','High-speed rail'):s.Line?lineLabel(s):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
+    renderItems()
+  }
+  function renderItems(){
+    box.innerHTML=items.map((s,i)=>`<button type="button" class="suggest ${i===0?'marked':''} ${favoriteIDs.includes(s.id)?'savedStop':''}">
+      ${s.Line?badge(s):favoriteIDs.includes(s.id)?icon('star'):icon('pin')}<span>${s.Mode==='ice'?tr('Fernverkehr','High-speed rail'):s.Line?lineLabel(s):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
       ${s.Modes?s.Modes.map(k=>`<i style="background:${modes[k].color}"></i>`).join(''):icon('right')}</button>`).join('')||
       `<p class="message">${tr('Keine Treffer','No matches')}</p>`
     Array.from(box.querySelectorAll('button')).forEach((el,i)=>el.onclick=()=>pick(i))
@@ -227,11 +299,15 @@ function bindRides(){
 }
 
 async function showStation(id,focus=true){
+  if(page!=='station') fromFavorites=page==='favorites'
   const token=enter('station',id)
   selectedLine=null
-  content.innerHTML=titleRow(stationName(id))+`<div class="actions"><button id="asFrom">${icon('center')}${tr('Als Start','Start here')}</button><button id="asTo">${icon('pin')}${tr('Als Ziel','End here')}</button></div>
+  content.innerHTML=titleRow(stationName(id),'back',starButton('favorite',''))+`<div class="actions"><button id="asFrom">${icon('center')}${tr('Als Start','Start here')}</button><button id="asTo">${icon('pin')}${tr('Als Ziel','End here')}</button></div>
     <h3 class="sub">${iceBoard(id)?tr('ICE-Abfahrten','ICE departures'):tr('Nächste Abfahrten','Next departures')}</h3><div id="rows"><p class="message">…</p></div>`
-  $('back').onclick=()=>home()
+  $('back').onclick=()=>fromFavorites?showFavorites():home()
+  syncFavoriteStar()
+  $('favorite').onclick=()=>changeFavorites(favoriteIDs.includes(id)?
+    favorites.filter((_,i)=>favoriteIDs[i]!==id):[stations[id],...favorites])
   $('asFrom').onclick=()=>{origin=id;if(destination===id)destination=null;planner()}
   $('asTo').onclick=()=>{destination=id;if(origin===id)origin=null;planner()}
   update(focus)
@@ -414,6 +490,7 @@ window.addEventListener('takt-language',()=>{
   else if(page==='line') showLine(selectedLine)
   else if(page==='station') showStation(selection,false)
   else if(page==='ride' && selection) refreshRide(++requestID,selection.ID)
+  else if(page==='favorites') showFavorites()
   else if(page==='all') home()
   compact(collapsed)
   content.scrollTop=scroll
@@ -423,7 +500,8 @@ function back(){
   if($('about').open) $('about').close()
   else if(page==='results') planner()
   else if(page==='ride' && selectedLine) showLine(selectedLine)
-  else if(page!=='all') home(page!=='station')
+  else if(page==='station' && fromFavorites) showFavorites()
+  else if(page!=='all') home(page!=='station' && page!=='favorites')
   else if(mobile() && !panel.classList.contains('collapsed')) compact(true)
   else if(city.id!=='all') jump('all')
   else return false
@@ -453,17 +531,26 @@ async function poll(remainingFastPolls=5){
       const collapsed=panel.classList.contains('collapsed')
       version=current.Version
       stations=current.Stations
+      favoriteIDs=resolveFavorites(favorites,stations)
       origin=destination=null
       trips=[]
       searchIndex=stations.map((s,id)=>{
         const full=s.Name.replace(/^(S\+U|U|S) /,'')
-        const name=full.replace(/^(Hamburg|Bremen|Berlin)[-, ]+/,'')
+        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln)[-, ]+/,'')
         const short=full.replace(/\(Oldb\)/gi,'')
         const names=[name,s.Name,name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof'),
           short.replace(/Hbf\b/i,'Hauptbahnhof'),short.replace(/Hauptbahnhof/i,'Hbf')]
+        if(full.includes('Köln')){
+          for(const prefix of ['Koeln','Cologne']){
+            const alias=full.replace('Köln',prefix)
+            names.push(alias,alias.replace(/Hbf\b/i,'Hauptbahnhof'))
+          }
+          if(full==='Köln Hbf') names.push('Cologne central station','Cologne main station')
+        }
         return {...s,id,names:names.map(normalize)}
       })
-      home()
+      if(page==='favorites') showFavorites()
+      else home()
       if(first?mobile():collapsed) compact(true)
     }
     feeds=data.Feeds

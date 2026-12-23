@@ -15,8 +15,9 @@ import (
 // Retain national rail trips for translating hvv updates and supplementing
 // the VBN timetable, which omits several regional rail operators.
 type RailIndex struct {
-	trips  map[string]*Trip
-	bremen map[string]*Trip
+	trips   map[string]*Trip
+	bremen  map[string]*Trip
+	cologne map[string]*Trip
 }
 
 // Include trains serving the main hubs and shorter workings in the Bremen
@@ -43,9 +44,18 @@ type railTimetable struct {
 	version, revision string
 }
 
-// Both national rail archives omit headsigns and shapes. For long-distance
-// service retain only ICE routes, including their cross-border stops.
-func readRail(path string, ice bool) (*railTimetable, error) {
+type nationalFeed int
+
+const (
+	regional nationalFeed = iota
+	longDistance
+	localVRS
+)
+
+// The GTFS.DE archives omit headsigns and shapes. They carry the trip and
+// stop IDs needed to translate real-time updates to a local timetable.
+func readNational(path string, kind nationalFeed) (*railTimetable, error) {
+	ice := kind == longDistance
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, err
@@ -61,7 +71,11 @@ func readRail(path string, ice bool) (*railTimetable, error) {
 	}
 
 	routes := map[string]Route{}
-	err = a.read("routes", "route_id route_short_name", func(r []string) {
+	columns := "route_id route_short_name"
+	if kind == localVRS {
+		columns += " route_type"
+	}
+	err = a.read("routes", columns, func(r []string) {
 		if ice {
 			line := strings.Join(strings.Fields(r[1]), " ")
 			if line == "ICE" || strings.HasPrefix(line, "ICE ") {
@@ -70,7 +84,12 @@ func readRail(path string, ice bool) (*railTimetable, error) {
 		} else if r[1] != "" {
 			line := strings.ReplaceAll(r[1], " ", "")
 			mode := "rail"
-			if strings.HasPrefix(line, "RS") {
+			if kind == localVRS {
+				mode = "bus"
+				if r[2] == "0" {
+					mode = "tram"
+				}
+			} else if strings.HasPrefix(line, "RS") {
 				mode = "s"
 			}
 			routes[r[0]] = Route{id: r[0], line: line, mode: mode}
@@ -87,9 +106,9 @@ func readRail(path string, ice bool) (*railTimetable, error) {
 			group = r[0]
 		}
 		p := &Platform{id: r[0], pos: point(r[1], r[2]), name: r[3], group: group, station: -1}
-		p.inCity = bremenRailStop(p)
+		p.inCity = cologneArea(p.pos) || (kind == regional && bremenRailStop(p))
 		stops[r[0]] = p
-		if p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
+		if kind == regional && p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
 			hamburg[r[0]] = true
 		}
 	})
@@ -105,7 +124,7 @@ func readRail(path string, ice bool) (*railTimetable, error) {
 				continue
 			}
 			if parent := stops[p.group]; parent != nil {
-				if strings.Contains(parent.name, "(Berlin)") || strings.HasPrefix(parent.name, "S+U Berlin ") || strings.HasPrefix(parent.name, "Hamburg, ") {
+				if strings.Contains(parent.name, "(Berlin)") || strings.HasPrefix(parent.name, "S+U Berlin ") || strings.HasPrefix(parent.name, "Hamburg, ") || cologneArea(parent.pos) && strings.Contains(parent.name, "Köln") {
 					p.name = strings.TrimPrefix(parent.name, "Hamburg, ")
 				}
 			}
@@ -182,20 +201,28 @@ func readRail(path string, ice bool) (*railTimetable, error) {
 }
 
 func loadRail(path string) (*RailIndex, error) {
-	table, err := readRail(path, false)
+	table, err := readNational(path, regional)
 	if err != nil {
 		return nil, err
 	}
 	local, hamburg := table.trips, table.hamburg
 	bremen := map[string]*Trip{}
+	cologne := map[string]*Trip{}
 	for id, t := range local {
+		if slices.ContainsFunc(t.times, func(c Timing) bool { return cologneArea(c.stop.pos) }) {
+			cologne[id] = t
+			if !slices.ContainsFunc(t.times, func(c Timing) bool { return bremenRailStop(c.stop) || hamburg[c.stop.id] }) {
+				delete(local, id)
+				continue
+			}
+		}
 		// RE4/RB41 services reaching Hamburg already have shapes in hvv.
 		if !slices.ContainsFunc(t.times, func(c Timing) bool { return hamburg[c.stop.id] }) {
 			bremen[id] = t
 			delete(local, id)
 		}
 	}
-	return &RailIndex{trips: local, bremen: bremen}, nil
+	return &RailIndex{trips: local, bremen: bremen, cologne: cologne}, nil
 }
 
 // Keep GTFS.DE IDs separate from VBN IDs. Network indexing mutates platform
@@ -251,7 +278,7 @@ func (index *RailIndex) bremenUpdates(rt *Realtime) map[string]*Update {
 	return updates
 }
 
-// gtfs.de reports whole minutes while hvv can use seconds. Require both
+// GTFS.DE reports whole minutes while local schedules can use seconds. Require both
 // times and coordinates to agree at every stop, in the same order.
 func railStopsMatch(source, target []Timing) bool {
 	return slices.EqualFunc(source, target, func(a, b Timing) bool {
@@ -263,6 +290,9 @@ func railStopsMatch(source, target []Timing) bool {
 func railTarget(source *Trip, candidates []*Trip, date string, weekday time.Weekday) *Trip {
 	var target *Trip
 	for _, t := range candidates {
+		if (source.route.mode == "tram" || source.route.mode == "bus") && t.route.mode != source.route.mode {
+			continue
+		}
 		if !t.service.active(date, weekday) || !railStopsMatch(source.times, t.times) {
 			continue
 		}
@@ -310,17 +340,23 @@ func railUpdate(u *Update, source, target *Trip) *Update {
 }
 
 func (index *RailIndex) match(net *Network, rt *Realtime) *Realtime {
+	return matchNational(index.trips, net, rt, false)
+}
+
+func matchNational(trips map[string]*Trip, net *Network, rt *Realtime, local bool) *Realtime {
 	result := &Realtime{Timestamp: rt.Timestamp, Updates: map[string]*Update{}}
 	byLine := map[string][]*Trip{}
 	for _, t := range net.trips {
-		if t.route.mode == "rail" || t.route.mode == "s" {
+		isLocal := t.route.mode == "bus" || t.route.mode == "tram"
+		isTrain := t.route.mode == "rail" || t.route.mode == "s"
+		if local && isLocal || !local && isTrain {
 			line := strings.ReplaceAll(t.route.line, " ", "")
 			byLine[line] = append(byLine[line], t)
 		}
 	}
 	for key, u := range rt.Updates {
 		date, id, _ := strings.Cut(key, "/")
-		source := index.trips[id]
+		source := trips[id]
 		if source == nil || !u.Matches(source.route.id) {
 			continue
 		}
@@ -334,7 +370,7 @@ func (index *RailIndex) match(net *Network, rt *Realtime) *Realtime {
 		}
 		outKey := date + "/" + target.id
 		if _, exists := result.Updates[outKey]; exists {
-			// Multiple source trips matched the same hvv trip. Reject all.
+			// Multiple source trips matched the same local trip. Reject all.
 			result.Updates[outKey] = nil
 			continue
 		}
