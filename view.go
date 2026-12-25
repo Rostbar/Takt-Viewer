@@ -22,22 +22,24 @@ type feedStatus struct {
 }
 
 type mapView struct {
-	regions  []regionView
-	through  throughServices
-	shared   map[int][]string
-	stations []Station
-	feeds    map[string]feedStatus
-	version  string
-	updated  int64
+	regions      []regionView
+	through      throughServices
+	hamburgBuses map[string][]*Service
+	shared       map[int][]string
+	stations     []Station
+	feeds        map[string]feedStatus
+	version      string
+	updated      int64
 }
 
 func (cities Cities) snapshot(key string) *mapView {
 	keys := []string{key}
 	if key == "all" {
-		keys = []string{"berlin", "hamburg", "bremen", "koeln", "muenchen", "dortmund", "ice"}
+		keys = []string{"berlin", "hamburg", "bremen", "niedersachsen", "koeln", "muenchen", "dortmund", "ice"}
 	}
 	view := &mapView{feeds: make(map[string]feedStatus), shared: map[int][]string{}}
 	byName := map[string][]int{}
+	var connect *Network
 	for _, id := range keys {
 		city := cities[id]
 		if city == nil {
@@ -46,6 +48,17 @@ func (cities Cities) snapshot(key string) *mapView {
 		city.lastRequest.Store(time.Now().Unix())
 		city.start.Do(func() { go city.run() })
 		n := city.network.Load()
+		if id == "bremen" {
+			connect = n
+		}
+		if id == "niedersachsen" {
+			if key == "all" {
+				n = connect
+			}
+			if n != nil {
+				n = n.lowerSaxony
+			}
+		}
 		if n == nil {
 			continue
 		}
@@ -61,6 +74,9 @@ func (cities Cities) snapshot(key string) *mapView {
 		for i, s := range n.stations {
 			s.Region = id
 			region.stations[i] = view.addStation(s, byName)
+		}
+		if id == "hamburg" {
+			view.hamburgBuses = n.hamburgBuses
 		}
 		if id == "koeln" {
 			view.through = n.through
@@ -93,7 +109,9 @@ func (v *mapView) addStation(s Station, byName map[string][]int) int {
 				other.Modes = append(other.Modes, mode)
 			}
 		}
-		if (s.Region == "bremen" && strings.HasPrefix(s.Name, "Bremen ")) || (s.Region == "dortmund" && strings.HasPrefix(s.Name, "Dortmund ")) {
+		if (s.Region == "niedersachsen" && inLowerSaxony(s.Point)) ||
+			(s.Region == "bremen" && strings.HasPrefix(s.Name, "Bremen ")) ||
+			(s.Region == "dortmund" && strings.HasPrefix(s.Name, "Dortmund ")) {
 			other.Name, other.Region, other.Point = s.Name, s.Region, s.Point
 		}
 		return id
@@ -122,6 +140,12 @@ func (v *mapView) window(from, to int, stops ...int) []*Ride {
 			continue
 		}
 		rides := region.net.window(region.feed, from, to)
+		if region.key == "niedersachsen" && len(v.hamburgBuses) > 0 {
+			rides = slices.DeleteFunc(rides, func(r *Ride) bool {
+				date, _, _ := strings.Cut(r.ID, "/")
+				return v.coveredInHamburg(r.Trip, date)
+			})
+		}
 		if region.key == "dortmund" && len(v.through) > 0 {
 			rides = slices.DeleteFunc(rides, func(r *Ride) bool {
 				date, _, _ := strings.Cut(r.ID, "/")
@@ -150,6 +174,9 @@ func (v *mapView) ride(key string) *Journey {
 		for _, t := range region.net.trips {
 			if t.id != id || !t.service.active(date, day.Weekday()) {
 				continue
+			}
+			if region.key == "niedersachsen" && v.coveredInHamburg(t, date) {
+				return nil
 			}
 			if region.key == "dortmund" && v.through.covers(t, date) {
 				return nil

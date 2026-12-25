@@ -18,6 +18,7 @@ type RailIndex struct {
 	trips    map[string]*Trip
 	bremen   map[string]*Trip
 	cityRail map[string]*Trip
+	lower    map[string]*Trip
 }
 
 // Include trains serving the main hubs and shorter workings in the Bremen
@@ -116,9 +117,9 @@ func readNational(path string, kind nationalFeed) (*railTimetable, error) {
 			group = r[0]
 		}
 		p := &Platform{id: r[0], pos: point(r[1], r[2]), name: r[3], group: group, station: -1}
-		p.inCity = localArea(p.pos) || (kind == regional && bremenRailStop(p))
+		p.inCity = localArea(p.pos) || (kind == regional && (bremenRailStop(p) || inLowerSaxony(p.pos)))
 		stops[r[0]] = p
-		if kind == regional && p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
+		if kind == regional && !inLowerSaxony(p.pos) && p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
 			hamburg[r[0]] = true
 		}
 	})
@@ -218,30 +219,36 @@ func loadRail(path string) (*RailIndex, error) {
 	local, hamburg := table.trips, table.hamburg
 	bremen := map[string]*Trip{}
 	cityRail := map[string]*Trip{}
+	lower := map[string]*Trip{}
 	for id, t := range local {
 		if slices.ContainsFunc(t.times, func(c Timing) bool { return localArea(c.stop.pos) }) {
 			cityRail[id] = t
-			if !slices.ContainsFunc(t.times, func(c Timing) bool { return bremenRailStop(c.stop) || hamburg[c.stop.id] }) {
-				delete(local, id)
-				continue
-			}
 		}
 		// RE4/RB41 services reaching Hamburg already have shapes in hvv.
-		if !slices.ContainsFunc(t.times, func(c Timing) bool { return hamburg[c.stop.id] }) {
+		if slices.ContainsFunc(t.times, func(c Timing) bool { return hamburg[c.stop.id] }) {
+			continue
+		}
+		delete(local, id)
+		if slices.ContainsFunc(t.times, func(c Timing) bool { return bremenRailStop(c.stop) }) {
 			bremen[id] = t
-			delete(local, id)
+		} else if slices.ContainsFunc(t.times, func(c Timing) bool { return inLowerSaxony(c.stop.pos) }) {
+			lower[id] = t
 		}
 	}
-	return &RailIndex{trips: local, bremen: bremen, cityRail: cityRail}, nil
+	return &RailIndex{trips: local, bremen: bremen, cityRail: cityRail, lower: lower}, nil
 }
 
 // Keep GTFS.DE IDs separate from VBN IDs. Network indexing mutates platform
 // and path data, so do not give it the shared reference timetable.
 func (index *RailIndex) bremenTrips() []*Trip {
+	return copyRegionalTrips(index.bremen)
+}
+
+func copyRegionalTrips(source map[string]*Trip) []*Trip {
 	platforms := map[*Platform]*Platform{}
-	trips := make([]*Trip, 0, len(index.bremen))
-	for _, id := range slices.Sorted(maps.Keys(index.bremen)) {
-		t := *index.bremen[id]
+	trips := make([]*Trip, 0, len(source))
+	for _, id := range slices.Sorted(maps.Keys(source)) {
+		t := *source[id]
 		t.id = "rv:" + id
 		t.shape = "rv:" + t.route.id
 		t.times = slices.Clone(t.times)
@@ -264,10 +271,14 @@ func (index *RailIndex) bremenTrips() []*Trip {
 }
 
 func (index *RailIndex) bremenUpdates(rt *Realtime) map[string]*Update {
+	return regionalUpdates(index.bremen, rt)
+}
+
+func regionalUpdates(source map[string]*Trip, rt *Realtime) map[string]*Update {
 	updates := map[string]*Update{}
 	for key, u := range rt.Updates {
 		date, id, _ := strings.Cut(key, "/")
-		t := index.bremen[id]
+		t := source[id]
 		if t == nil || !u.Matches(t.route.id) {
 			continue
 		}
@@ -363,7 +374,7 @@ func matchNational(trips map[string]*Trip, net *Network, rt *Realtime, local boo
 	for _, t := range net.trips {
 		isLocal := isLocalMode(t.route.mode)
 		isTrain := t.route.mode == "rail" || t.route.mode == "s"
-		if local && isLocal || !local && isTrain {
+		if (local && isLocal || !local && isTrain) && !strings.HasPrefix(t.id, "rv:") {
 			line := strings.ReplaceAll(t.route.line, " ", "")
 			byLine[line] = append(byLine[line], t)
 		}

@@ -4,6 +4,14 @@ const canvas=$('traffic')
 const ctx=canvas.getContext('2d')
 const root=$('map')
 const areas=Object.values(cities)
+// The regional shortcuts zoom to stations without changing the timetable
+// or filters. Hannover is also the anchor of the regional overview pin.
+const towns=[
+  ['Hannover',cities.niedersachsen.center],['Braunschweig',[52.2522,10.5404]],
+  ['Oldenburg',[53.144,8.223]],['Osnabrück',[52.2731,8.0608]],
+  ['Göttingen',[51.5367,9.9263]],['Emden',[53.3693,7.1954]],
+  ['Lüneburg',[53.2498,10.4199]],['Bremen',cities.bremen.center],['Hamburg',cities.hamburg.center]
+]
 const compact=()=>window.innerWidth<=720
 const xy=p=>[p[1],p[0]]
 function padding(){
@@ -124,6 +132,15 @@ export async function initMap(click,jump){
     button.onclick=()=>jump(area.id)
     $('cities').appendChild(button)
   }
+  for(const [name,point] of towns){
+    const button=document.createElement('button')
+    button.className='areaPin townPin card'
+    button.id='town-'+name
+    button.hidden=true
+    button.textContent=name
+    button.onclick=()=>setCenter(point,14.2)
+    $('cities').appendChild(button)
+  }
   handler=click
   try {
     if(!window.maplibregl || !document.createElement('canvas').getContext('webgl2')) leaflet()
@@ -137,6 +154,7 @@ export async function initMap(click,jump){
   root.addEventListener('mouseleave',()=>updateHover(null))
   root.addEventListener('pointerdown',()=>updateHover(null))
   window.addEventListener('resize',resize)
+  new ResizeObserver(invalidate).observe($('panel'))
   resize()
   if(mode!=='all') refreshView()
   requestAnimationFrame(draw)
@@ -394,12 +412,49 @@ function vehicle(ride,pos,p,small,focused){
   hitAreas.push({ride,next:pos.next,x:p.x,y:p.y,rx:w/2+3,ry:14})
 }
 
+// The towns are close together on a phone. Shift labels to either side
+// of their stop or leave them out until there is room at a higher zoom.
+function townPins(){
+  const mobile=compact()
+  const left=mobile?6:383, right=width-(mobile?56:10)
+  const bottom=mobile?$('panel').getBoundingClientRect().top-10:height-28
+  const boxes=[]
+  ctx.font='750 12px DM, Arial, sans-serif'
+  for(const [name,point] of towns){
+    const button=$('town-'+name)
+    const p=project(point), w=Math.ceil(ctx.measureText(name).width)+19
+    button.hidden=true
+    if(p.x<left || p.x>right || p.y<65 || p.y>bottom) continue
+    // Emden and Oldenburg otherwise stack at phone-sized scales.
+    const below=mobile && name==='Oldenburg'
+    for(const down of [below,!below]){
+      const x=Math.max(left,Math.min(p.x-w/2,right-w))
+      const y=p.y+(down?9:-38)
+      if(y<58 || y+29>bottom || boxes.some(b=>Math.abs(b.y-y)<35 && x<b.right+6 && b.x<x+w+6)) continue
+      button.style.width=w+'px'
+      button.style.left=Math.round(p.x)+'px'
+      button.style.top=Math.round(p.y)+'px'
+      button.style.setProperty('--anchor',Math.round(p.x-x)+'px')
+      button.classList.toggle('below',down)
+      button.hidden=false
+      boxes.push({x,y,right:x+w})
+      break
+    }
+  }
+}
+
 // The labels refer to each network's active trips, including trips
 // continuing outside the city. Marker positions stay geographically exact.
 function areaPins(zoom){
   const show=zoom<9.5 && city.id!=='ice' && (mode==='all' || (mode==='plan' && !route.length))
   $('cities').hidden=!show
   if(!show) return
+  if(city.id==='niedersachsen'){
+    for(const area of areas) $('pin-'+area.id).hidden=true
+    townPins()
+    return
+  }
+  for(const [name] of towns) $('town-'+name).hidden=true
   // At low zoom, place Hamburg and Bremen side by side to clear Dortmund.
   const split=zoom<5.8
   $('cities').classList.toggle('splitPins',split)
@@ -407,9 +462,11 @@ function areaPins(zoom){
   $('cities').classList.toggle('shortPins',zoom<6.35)
   for(const area of areas){
     const button=$('pin-'+area.id), p=project(area.center)
-    button.hidden=!inView(p,0)
+    const state=area.id==='niedersachsen'
+    // Keep the full state name clear of the neighbouring city pins.
+    button.hidden=!inView(p,0) || (state && (split || p.x+193>width-(compact()?56:8)))
     if(button.hidden) continue
-    const down=area.id==='koeln' || area.id===(split?'berlin':'bremen')
+    const down=state || area.id==='koeln' || area.id===(split?'berlin':'bremen')
     button.style.left=Math.round(p.x)+'px'
     button.style.top=Math.round(p.y)+'px'
     button.classList.toggle('below',down)
@@ -431,14 +488,14 @@ function draw(stamp){
   requestAnimationFrame(draw)
   if(!redrawNeeded && stamp-lastFrame<75) return
   lastFrame=stamp
+  const zoom=getZoom()
+  if(redrawNeeded) areaPins(zoom)
   redrawNeeded=false
   ctx.clearRect(0,0,width,height)
   labels.length=0
   pendingLabels.length=0
   hitAreas=[]
-  const zoom=getZoom()
   const time=now()
-  areaPins(zoom)
   drawStations(zoom)
   const visible=[]
   const occupied=[]

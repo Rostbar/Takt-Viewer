@@ -5,6 +5,8 @@ export const cities = {
   berlin: {id:'berlin', name:'Berlin', center:[52.5188,13.395]},
   hamburg: {id:'hamburg', name:'Hamburg', center:[53.551,9.992]},
   bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]},
+  niedersachsen: {id:'niedersachsen', get name(){return tr('Niedersachsen','Lower Saxony')},
+    center:[52.37649,9.74107], bounds:[[51.27,6.6],[53.94,11.67]]},
   koeln: {id:'koeln', get name(){return tr('Köln','Cologne')}, center:[50.9403,6.956]},
   dortmund: {id:'dortmund', name:'Dortmund', center:[51.5166,7.4639]},
   muenchen: {id:'muenchen', get name(){return tr('München','Munich')}, center:[48.1392,11.5669]}
@@ -34,8 +36,8 @@ export function tr(de,en) {
 
 function initLanguage() {
   document.documentElement.lang = lang
-  document.title = tr('Takt · Berlin, Hamburg, Bremen, Köln, Dortmund, München und ICE','Takt · Berlin, Hamburg, Bremen, Cologne, Dortmund, Munich and ICE')
-  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Köln, Dortmund, München und das ICE-Netz','Berlin, Hamburg, Bremen, Cologne, Dortmund, Munich and the ICE network'))
+  document.title = tr('Takt · Berlin, Hamburg, Bremen, Niedersachsen, Köln, Dortmund, München und ICE','Takt · Berlin, Hamburg, Bremen, Lower Saxony, Cologne, Dortmund, Munich and ICE')
+  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Niedersachsen, Köln, Dortmund, München und das ICE-Netz','Berlin, Hamburg, Bremen, Lower Saxony, Cologne, Dortmund, Munich and the ICE network'))
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue

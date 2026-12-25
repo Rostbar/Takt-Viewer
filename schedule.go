@@ -58,6 +58,7 @@ type Platform struct {
 	pos             Point
 	station         int
 	inCity          bool
+	inBremen        bool
 }
 
 type Timing struct {
@@ -85,15 +86,18 @@ type Trip struct {
 }
 
 type Network struct {
-	realtime atomic.Pointer[Realtime]
-	regional atomic.Pointer[Realtime]
-	rail     *RailIndex
-	through  throughServices
-	ice      map[string]*Trip
-	stations []Station
-	trips    []*Trip
-	version  string
-	revision string
+	realtime     atomic.Pointer[Realtime]
+	regional     atomic.Pointer[Realtime]
+	rail         *RailIndex
+	through      throughServices
+	lowerSaxony  *Network
+	supplemental map[string]*Trip
+	hamburgBuses map[string][]*Service
+	ice          map[string]*Trip
+	stations     []Station
+	trips        []*Trip
+	version      string
+	revision     string
 }
 
 type archive map[string]*zip.File
@@ -329,11 +333,17 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 		}
 		pos := point(r[2], r[3])
 		local := strings.HasPrefix(r[0], stopPrefix)
+		inBremen := false
+		name := cleanName(r[1])
 		if stopPrefix == "VBN" {
 			// VBN tariff tokens also occur on isolated, distant stops in the statewide file.
-			local = pos[0] >= 52.3 && pos[0] <= 53.82 && pos[1] >= 7.55 && pos[1] <= 9.85 && slices.Contains(strings.Split(r[5], "|"), "VBN-VBN")
+			inBremen = pos[0] >= 52.3 && pos[0] <= 53.82 && pos[1] >= 7.55 && pos[1] <= 9.85 && slices.Contains(strings.Split(r[5], "|"), "VBN-VBN")
+			local = inBremen || inLowerSaxony(pos)
+			if !inBremen {
+				name = lowerSaxonyName(name)
+			}
 		}
-		stops[r[0]] = &Platform{id: r[0], group: group, name: cleanName(r[1]), pos: pos, station: -1, inCity: local}
+		stops[r[0]] = &Platform{id: r[0], group: group, name: name, pos: pos, station: -1, inCity: local, inBremen: inBremen}
 	})
 	if err != nil {
 		return nil, err
@@ -513,6 +523,10 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	if len(trips) == 0 {
 		return nil, fmt.Errorf("keine Fahrten im Stadtgebiet")
 	}
+	var stateTrips []*Trip
+	if stopPrefix == "VBN" {
+		trips, stateTrips = splitConnect(trips)
+	}
 	if rail != nil {
 		trains := rail.bremenTrips()
 		lines := map[string]bool{}
@@ -546,7 +560,18 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 			return nil, err
 		}
 	}
+	if stopPrefix == "VBN" {
+		state := &Network{trips: stateTrips, version: net.version, revision: net.revision}
+		if rail != nil {
+			state.supplementRail(rail)
+		}
+		state.indexStations()
+		net.lowerSaxony = state
+	}
 	net.indexStations()
+	if stopPrefix == "de:02000:" {
+		net.hamburgBuses = indexHamburgBuses(trips)
+	}
 	if stopPrefix == colognePrefix {
 		net.through = indexThroughServices(trips)
 	}
@@ -561,6 +586,9 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	// stop indexing avoids keeping the raw geometry and CSV lookup tables
 	// in memory at the same time.
 	shapes := map[string][]Point{}
+	if net.lowerSaxony != nil {
+		trips = append(slices.Clip(trips), net.lowerSaxony.trips...)
+	}
 	for _, t := range trips {
 		if t.shape != "" {
 			shapes[t.shape] = nil
@@ -589,6 +617,10 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 		return nil, err
 	}
 	net.linkPaths(shapes)
+	if net.lowerSaxony != nil {
+		net.lowerSaxony.linkPaths(shapes)
+		linkLowerSaxonyPaths(net.lowerSaxony)
+	}
 	if stopPrefix == munichPrefix {
 		linkMunichPaths(net)
 	} else if stopPrefix == dortmundPrefix {

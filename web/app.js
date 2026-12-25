@@ -90,7 +90,7 @@ function enter(next,value=null){
   compact(false)
   $('homeTab').classList.toggle('active',!onRoute())
   $('planTab').classList.toggle('active',onRoute())
-  $('central').title=$('central').ariaLabel=page==='all'?tr('Zurück ins Zentrum','Back to city centre'):tr('Ansicht zentrieren','Recenter view')
+  $('central').title=$('central').ariaLabel=page==='all'?tr('Zurück zur Kartenansicht','Reset map view'):tr('Ansicht zentrieren','Recenter view')
   return requestID
 }
 
@@ -227,15 +227,16 @@ function search(inputId,choose,includeLines=false){
         lines.set(rideRegion(v)+'/'+v.Mode+'/'+v.Line,v)
       }
     }
-    const matches=searchIndex.filter(s=>s.names.some(name=>name.includes(q)))
     const score=s=>{
       const local=city.id==='ice'?s.Modes.includes('ice'):s.Region===city.id
       const match=s.names.includes(q)?1000:s.names[0].startsWith(q)?400:0
       return match+(local?100:0)+s.Modes.length*25-s.names[0].length
     }
-    matches.sort((a,b)=>score(b)-score(a))
+    // Score each stop once even for broad searches across a whole state.
+    const matches=searchIndex.filter(s=>s.names.some(name=>name.includes(q)))
+      .map(stop=>({stop,rank:score(stop)})).sort((a,b)=>b.rank-a.rank).slice(0,9).map(m=>m.stop)
     const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||Number(rideRegion(b)===city.id)-Number(rideRegion(a)===city.id)||a.Line.localeCompare(b.Line))
-    items=[...lineItems.slice(0,4),...matches.slice(0,9)]
+    items=[...lineItems.slice(0,4),...matches]
     renderItems()
   }
   function renderItems(){
@@ -538,10 +539,11 @@ async function poll(remainingFastPolls=5){
       favoriteIDs=resolveFavorites(favorites,stations)
       origin=destination=null
       trips=[]
+      const stateAliases=[['Hannover','Hanover'],['Braunschweig','Brunswick']]
       const cityAliases=[['Köln','Koeln','Cologne'],['München','Muenchen','Munich']]
       searchIndex=stations.map((s,id)=>{
         const full=s.Name.replace(/^(S\+U|U|S) /,'')
-        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln|München|Dortmund)[-, ]+/,'')
+        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln|München|Dortmund|Hannover|Braunschweig)[-, ]+/,'')
         const short=full.replace(/\(Oldb\)/gi,'')
         const names=[name,s.Name,name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof'),
           short.replace(/Hbf\b/i,'Hauptbahnhof'),short.replace(/Hauptbahnhof/i,'Hbf')]
@@ -557,6 +559,14 @@ async function poll(remainingFastPolls=5){
           }
           if(full===cityName+' Hbf') names.push(english+' central station',english+' main station')
         }
+        for(const [local,english] of stateAliases){
+          if(!full.startsWith(local)) continue
+          names.push(full.replace(local,english))
+          if(/^(Hbf|Hauptbahnhof)$/.test(name)){
+            names.push(english+' Hbf',english+' Hauptbahnhof',english+' main station',english+' central station',
+              local+' main station',local+' central station')
+          }
+        }
         if(full.startsWith('Dortmund')) names.push('DO '+name)
         if(full==='Dortmund Hbf') names.push('Dortmund main station','Dortmund central station')
         if(full==='Dortmund Airport/Terminal') names.push('Dortmund Airport','Dortmund Flughafen','Flughafen Dortmund','DTM')
@@ -564,7 +574,7 @@ async function poll(remainingFastPolls=5){
         if(full==='Dortmund Universität S') names.push('Dortmund University','TU Dortmund')
         if(full==='München Ost') names.push('Ostbahnhof','München Ostbahnhof','Muenchen Ostbahnhof','Munich Ostbahnhof','Munich East')
         if(full==='Flughafen München') names.push('München Flughafen','Muenchen Flughafen','Munich Airport','MUC')
-        return {...s,id,names:names.map(normalize)}
+        return {...s,id,names:[...new Set(names.map(normalize))]}
       })
       if(page==='favorites') showFavorites()
       else home()

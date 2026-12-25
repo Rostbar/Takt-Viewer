@@ -40,7 +40,7 @@ func newCities(dir string) Cities {
 		}}
 	}
 	local := &localSource{dir: dir}
-	return Cities{
+	cities := Cities{
 		"ice": {
 			name: "ICE", isICE: true, rail: rail,
 			schedule: dataset[Network]{filepath.Join(dir, "fv.zip"), func() string { return "https://download.gtfs.de/germany/fv_free/latest.zip" }, loadICE},
@@ -76,6 +76,9 @@ func newCities(dir string) Cities {
 			rail:     rail,
 		},
 	}
+	// Both regions are published together from one Connect archive.
+	cities["niedersachsen"] = cities["bremen"]
+	return cities
 }
 
 // On phones only one compressed timetable is expanded at a time.
@@ -98,6 +101,9 @@ func (c *City) run() {
 		if err == nil {
 			c.network.Store(n)
 			log.Printf("%s: %d Haltestellen, %d Fahrtenvarianten", c.name, len(n.stations), len(n.trips))
+			if state := n.lowerSaxony; state != nil {
+				log.Printf("Niedersachsen: %d Haltestellen, %d Fahrtenvarianten", len(state.stations), len(state.trips))
+			}
 			break
 		}
 		log.Println(c.name, "Fahrplan nicht verfügbar. Neuer Versuch in einer Minute.", err)
@@ -147,6 +153,9 @@ func (c *City) pollRealtime() {
 			log.Println(c.name, "Echtzeit:", err)
 		} else if data != nil {
 			if c.isBremen {
+				if state := n.lowerSaxony; state != nil {
+					state.realtime.Store(state.matchVBN(data))
+				}
 				data = n.matchVBN(data)
 			}
 			n.realtime.Store(data)
@@ -221,6 +230,9 @@ func (c *City) pollRail() {
 				switch {
 				case c.isBremen:
 					matched = &Realtime{Timestamp: rt.Timestamp, Updates: index.bremenUpdates(rt)}
+					if state := n.lowerSaxony; state != nil {
+						state.regional.Store(state.lowerRailUpdates(index, rt))
+					}
 				case c.local != nil:
 					matched = matchNational(index.cityRail, n, rt, false)
 				default:

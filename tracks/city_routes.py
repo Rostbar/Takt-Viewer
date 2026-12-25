@@ -11,6 +11,16 @@ Dortmund: python tracks/city_routes.py dortmund dortmund.json
 (rel[route~"^(tram|subway|light_rail|monorail|bus)$"][ref](51.41,7.29,51.61,7.65);
  rel[route=train][ref~"^(S|RB|RE|HB|U) *[0-9]"](51.41,7.29,51.61,7.65););
 out body; way(r);out skel geom;
+
+Lower Saxony: python tracks/city_routes.py niedersachsen niedersachsen.json
+[out:json][timeout:165];
+rel["ISO3166-2"="DE-NI"][admin_level=4];map_to_area->.ni;
+(rel[route=train][ref~"^(S|RB|RE|RS) *[0-9]"](area.ni);
+ rel[route~"^(light_rail|tram|subway|bus)$"][ref](52.30,9.63,52.46,9.90);
+ rel[route=bus][ref](51.50,9.89,51.57,9.99);
+ rel[route=bus][ref](52.11,9.91,52.19,9.99););
+out body; way(r);out skel geom;
+
 Source © OpenStreetMap contributors, ODbL 1.0.
 """
 import argparse
@@ -55,7 +65,7 @@ def simplify(points, tolerance):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("city", choices=("munich", "dortmund"))
+parser.add_argument("city", choices=("munich", "dortmund", "niedersachsen"))
 parser.add_argument("export")
 args = parser.parse_args()
 with open(args.export, encoding="utf-8") as source:
@@ -72,6 +82,13 @@ for relation in data["elements"]:
     ref = tags["ref"].replace(" ", "")
     if args.city == "munich":
         if mode == "bus" and "MVV" not in tags.get("network:short", ""):
+            continue
+    elif args.city == "niedersachsen":
+        # The local timetable classifies Hannover Stadtbahn as U-Bahn.
+        network = tags.get("network:short", tags.get("network"))
+        if mode in ("light_rail", "tram") and network == "GVH":
+            mode = "subway"
+        if mode == "bus" and network not in ("GVH", "VSN", "ROSA", "RVHi"):
             continue
     else:
         if mode == "bus" and tags.get("network") == "Flixbus":

@@ -67,3 +67,28 @@ func TestDortmundGeometry(t *testing.T) {
 		}
 	}
 }
+
+func TestLowerSaxonyGeometry(t *testing.T) {
+	// Timetable platforms on Hannover Stadtbahn, S-Bahn and regional trains.
+	var trips []*Trip
+	for _, leg := range []struct {
+		mode, line string
+		from, to   Point
+	}{
+		{"u", "1", Point{52.236126, 9.857878}, Point{52.244015, 9.856782}},        // Sarstedt – Röntgenstraße
+		{"s", "S5", Point{52.377834, 9.74205}, Point{52.393845, 9.717763}},        // Hannover Hbf – Nordstadt
+		{"rail", "RE70", Point{52.25233, 10.540688}, Point{52.257713, 10.359146}}, // Braunschweig – Vechelde
+	} {
+		trips = append(trips, &Trip{route: Route{mode: leg.mode, line: leg.line}, times: []Timing{
+			{stop: &Platform{pos: leg.from}}, {stop: &Platform{pos: leg.to}},
+		}})
+	}
+	n := &Network{trips: trips}
+	n.linkPaths(nil)
+	linkLowerSaxonyPaths(n)
+	for _, trip := range trips {
+		if len(trip.path.points) <= 2 || trip.path.indices[1] != len(trip.path.points)-1 {
+			t.Fatalf("missing Lower Saxony geometry on %s", trip.route.line)
+		}
+	}
+}
