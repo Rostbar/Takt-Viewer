@@ -10,8 +10,9 @@ import (
 // has different stop IDs. Preselect a wider area there and verify every
 // stop, scheduled time and service date before applying an update.
 const (
-	colognePrefix = "de:05315:"
-	munichPrefix  = "de:09162:"
+	colognePrefix  = "de:05315:"
+	munichPrefix   = "de:09162:"
+	dortmundPrefix = "de:05913:"
 )
 
 func cologneArea(point Point) bool {
@@ -19,10 +20,11 @@ func cologneArea(point Point) bool {
 }
 
 func localArea(point Point) bool {
-	return cologneArea(point) || (point[0] >= 48.02 && point[0] <= 48.29 && point[1] >= 11.30 && point[1] <= 11.80)
+	return cologneArea(point) || (point[0] >= 51.40 && point[0] <= 51.62 && point[1] >= 7.29 && point[1] <= 7.66) ||
+		(point[0] >= 48.02 && point[0] <= 48.29 && point[1] >= 11.30 && point[1] <= 11.80)
 }
 
-// A single download and lookup table serve both cities independently of
+// A single download and lookup table serve all three cities independently of
 // the local schedules and rail forecasts, even on a slow connection.
 type localSource struct {
 	dir   string
@@ -46,7 +48,7 @@ func (s *localSource) index() map[string]*Trip {
 		}
 	}
 	if err != nil {
-		log.Println("Köln und München, Zuordnung der Echtzeitdaten:", err)
+		log.Println("Köln, München und Dortmund, Zuordnung der Echtzeitdaten:", err)
 		s.check = time.Now().Add(time.Hour)
 	} else {
 		s.check = time.Now().Add(24 * time.Hour)

@@ -6,6 +6,7 @@ export const cities = {
   hamburg: {id:'hamburg', name:'Hamburg', center:[53.551,9.992]},
   bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]},
   koeln: {id:'koeln', get name(){return tr('Köln','Cologne')}, center:[50.9403,6.956]},
+  dortmund: {id:'dortmund', name:'Dortmund', center:[51.5166,7.4639]},
   muenchen: {id:'muenchen', get name(){return tr('München','Munich')}, center:[48.1392,11.5669]}
 }
 // The long-distance network has a map view but no city pin.
@@ -33,8 +34,8 @@ export function tr(de,en) {
 
 function initLanguage() {
   document.documentElement.lang = lang
-  document.title = tr('Takt · Berlin, Hamburg, Bremen, Köln, München und ICE','Takt · Berlin, Hamburg, Bremen, Cologne, Munich and ICE')
-  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Köln, München und das ICE-Netz','Berlin, Hamburg, Bremen, Cologne, Munich and the ICE network'))
+  document.title = tr('Takt · Berlin, Hamburg, Bremen, Köln, Dortmund, München und ICE','Takt · Berlin, Hamburg, Bremen, Cologne, Dortmund, Munich and ICE')
+  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Köln, Dortmund, München und das ICE-Netz','Berlin, Hamburg, Bremen, Cologne, Dortmund, Munich and the ICE network'))
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue
@@ -70,6 +71,7 @@ export const modes = {
   u: {name:'U-Bahn', color:'#1260c9'},
   s: {name:'S-Bahn', color:'#078447'},
   tram: {get name(){return tr('Tram / Stadtbahn','Tram / light rail')}, color:'#d72c49'},
+  h: {get name(){return tr('H-Bahn','H-Bahn · Monorail')}, color:'#8e4a30'},
   ferry: {get name(){return tr('Fähre','Ferry')}, color:'#007e90'},
   rail: {get name(){return tr('Regionalbahn','Regional rail')}, color:'#cf590c'},
   ice: {get name(){return tr('ICE · Fernverkehr','ICE · High-speed rail')}, color:'#172e50'}
@@ -77,6 +79,7 @@ export const modes = {
 
 const paths = {
   star:'M12 2.5l2.95 6 6.62.97-4.8 4.68 1.14 6.6-5.91-3.12-5.91 3.12 1.14-6.6-4.8-4.68 6.62-.97z',
+  h:'M2 3h20M8 3v5m8-5v5M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM3 15h18M9 8v7m6-7v7',
   ferry:'M4 17l-2-5 10-4 10 4-2 5M6 10V5h12v5M10 5V2h4v3m-2 3v9M2 20q2 2 5 0t5 0 5 0 5 0',
   up:'M6 15l6-6 6 6',
   right:'M9 6l6 6-6 6',

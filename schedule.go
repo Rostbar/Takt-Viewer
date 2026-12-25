@@ -88,6 +88,7 @@ type Network struct {
 	realtime atomic.Pointer[Realtime]
 	regional atomic.Pointer[Realtime]
 	rail     *RailIndex
+	through  throughServices
 	ice      map[string]*Trip
 	stations []Station
 	trips    []*Trip
@@ -245,6 +246,9 @@ func (a archive) loadTrips(counts map[string]int, stopPrefix string) (map[string
 		"402": "u", "702": "bus", "1200": "ferry", "4": "ferry", "715": "bus",
 	}
 	vrs := stopPrefix == colognePrefix
+	if stopPrefix == dortmundPrefix {
+		modes["405"] = "h"
+	}
 	routes := map[string]Route{}
 	columns := "route_id route_short_name route_type"
 	if vrs {
@@ -259,6 +263,13 @@ func (a archive) loadTrips(counts map[string]int, stopPrefix string) (map[string
 				}
 				if mode == "rail" && strings.HasPrefix(line, "S") {
 					mode = "s"
+				}
+			}
+			if stopPrefix == dortmundPrefix {
+				line = strings.TrimSuffix(line, " (RRX)")
+				// AST services need a booking. They are not scheduled buses.
+				if line == "AST" {
+					return
 				}
 			}
 			// MVV labels the S-Bahn as type 0, the same as a tram.
@@ -311,7 +322,10 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 		group := r[4]
 		if group == "" {
 			parts := strings.SplitN(r[0], ":", 4)
-			group = strings.Join(parts[:min(3, len(parts))], ":") + "|" + r[1]
+			group = strings.Join(parts[:min(3, len(parts))], ":")
+			if stopPrefix != dortmundPrefix || len(parts) < 3 {
+				group += "|" + r[1]
+			}
 		}
 		pos := point(r[2], r[3])
 		local := strings.HasPrefix(r[0], stopPrefix)
@@ -324,12 +338,15 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 	if err != nil {
 		return nil, err
 	}
-	// VRS and MVV platform names include a platform number. Use the station's
+	// VRS, VRR and MVV include platform numbers in stop names. Use the station's
 	// canonical name for search, favorites and the interchange with ICE.
-	if stopPrefix == colognePrefix || stopPrefix == munichPrefix {
+	if stopPrefix == colognePrefix || stopPrefix == munichPrefix || stopPrefix == dortmundPrefix {
 		for _, p := range stops {
 			if parent := stops[p.group]; parent != nil {
 				p.name = parent.name
+			}
+			if stopPrefix == dortmundPrefix {
+				cleanVRRStop(p)
 			}
 			if stopPrefix == munichPrefix {
 				// MVV separates the underground and surface platforms
@@ -510,15 +527,16 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	modified := a["trips.txt"].Modified
 	// Some repackaged archives omit ZIP timestamps. Use the date of the
 	// cached download instead of the ZIP epoch in that case.
-	if modified.Year() < 2000 || stopPrefix == munichPrefix {
+	includeRetrieval := stopPrefix == munichPrefix || stopPrefix == dortmundPrefix
+	if modified.Year() < 2000 || includeRetrieval {
 		if info, err := os.Stat(filename); err == nil {
 			modified = info.ModTime().In(berlin)
 		}
 	}
 	net := &Network{trips: trips, rail: rail, version: modified.Format("02.01.2006"),
 		revision: fmt.Sprintf("%x-%x", a["stop_times.txt"].CRC32, a["stops.txt"].CRC32)}
-	if stopPrefix == munichPrefix && a["feed_info.txt"] != nil {
-		// MVV attribution includes the retrieval date and feed version.
+	if includeRetrieval && a["feed_info.txt"] != nil {
+		// Include the download date and publisher version in the credits.
 		err := a.read("feed_info", "feed_version", func(row []string) {
 			if row[0] != "" {
 				net.version += " · Version " + row[0]
@@ -529,6 +547,16 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 		}
 	}
 	net.indexStations()
+	if stopPrefix == colognePrefix {
+		net.through = indexThroughServices(trips)
+	}
+	if stopPrefix == dortmundPrefix {
+		for _, t := range trips {
+			if strings.TrimSpace(t.head) == "" {
+				t.head = t.times[len(t.times)-1].stop.name
+			}
+		}
+	}
 	// Load only the shapes referenced by local trips. Waiting until after
 	// stop indexing avoids keeping the raw geometry and CSV lookup tables
 	// in memory at the same time.
@@ -563,6 +591,8 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	net.linkPaths(shapes)
 	if stopPrefix == munichPrefix {
 		linkMunichPaths(net)
+	} else if stopPrefix == dortmundPrefix {
+		linkDortmundPaths(net)
 	}
 	return net, nil
 }

@@ -89,6 +89,13 @@ func readNational(path string, kind nationalFeed) (*railTimetable, error) {
 				switch r[2] {
 				case "0":
 					mode = "tram"
+					// DSW21's light rail lines U43 and U44 also have
+					// tram records in the national timetable.
+					if line == "U43" || line == "U44" {
+						mode = "u"
+					}
+				case "7":
+					mode = "h"
 				case "1":
 					mode = "u"
 				}
@@ -290,10 +297,14 @@ func railStopsMatch(source, target []Timing) bool {
 	})
 }
 
+func isLocalMode(mode string) bool {
+	return mode == "tram" || mode == "bus" || mode == "u" || mode == "h"
+}
+
 func railTarget(source *Trip, candidates []*Trip, date string, weekday time.Weekday) *Trip {
 	var target *Trip
 	for _, t := range candidates {
-		if (source.route.mode == "tram" || source.route.mode == "bus" || source.route.mode == "u") && t.route.mode != source.route.mode {
+		if isLocalMode(source.route.mode) && t.route.mode != source.route.mode {
 			continue
 		}
 		if !t.service.active(date, weekday) || !railStopsMatch(source.times, t.times) {
@@ -350,7 +361,7 @@ func matchNational(trips map[string]*Trip, net *Network, rt *Realtime, local boo
 	result := &Realtime{Timestamp: rt.Timestamp, Updates: map[string]*Update{}}
 	byLine := map[string][]*Trip{}
 	for _, t := range net.trips {
-		isLocal := t.route.mode == "bus" || t.route.mode == "tram" || t.route.mode == "u"
+		isLocal := isLocalMode(t.route.mode)
 		isTrain := t.route.mode == "rail" || t.route.mode == "s"
 		if local && isLocal || !local && isTrain {
 			line := strings.ReplaceAll(t.route.line, " ", "")

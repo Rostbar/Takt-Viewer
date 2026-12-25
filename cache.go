@@ -72,6 +72,50 @@ func latestHVV() string {
 	return hvvFallback
 }
 
+const vrrCatalog = "https://www.opendata-oepnv.de/api/3/action/package_show?id=soll-fahrplandaten-vrr"
+const vrrFallback = "https://www.opendata-oepnv.de/dataset/496eea5d-d6ef-4dc2-aeb0-d15c4fbf3178/resource/313f89c6-31aa-4cd1-a79a-2f76da151b83/download/google_transit.zip"
+
+// The VRR catalog holds historical snapshots in addition to the current
+// timetable. Prefer the most recent ZIP even if resources are reordered.
+func vrrURL(body io.Reader) (string, error) {
+	var catalog struct {
+		Result struct {
+			Resources []struct{ URL, Created, Format string }
+		}
+	}
+	if err := json.NewDecoder(body).Decode(&catalog); err != nil {
+		return "", err
+	}
+	var latest, address string
+	for _, r := range catalog.Result.Resources {
+		u, err := url.Parse(r.URL)
+		if err != nil || u.Scheme != "https" || (u.Host != "api.opendata-oepnv.de" && u.Host != "www.opendata-oepnv.de") || u.User != nil || !strings.EqualFold(r.Format, "zip") || !strings.HasSuffix(strings.ToLower(u.Path), ".zip") {
+			continue
+		}
+		if r.Created > latest {
+			latest, address = r.Created, u.String()
+		}
+	}
+	if address == "" {
+		return "", fmt.Errorf("kein VRR-Fahrplan im Open-Data-Katalog")
+	}
+	return address, nil
+}
+
+func latestVRR() string {
+	res, err := getFile(vrrCatalog, 15*time.Second)
+	if err == nil {
+		defer res.Body.Close()
+		var address string
+		address, err = vrrURL(res.Body)
+		if err == nil {
+			return address
+		}
+	}
+	log.Println("VRR-Katalog nicht erreichbar, verwende festen Download:", err)
+	return vrrFallback
+}
+
 type dataset[T any] struct {
 	path    string
 	address func() string

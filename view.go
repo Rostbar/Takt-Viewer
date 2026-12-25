@@ -23,6 +23,7 @@ type feedStatus struct {
 
 type mapView struct {
 	regions  []regionView
+	through  throughServices
 	shared   map[int][]string
 	stations []Station
 	feeds    map[string]feedStatus
@@ -33,7 +34,7 @@ type mapView struct {
 func (cities Cities) snapshot(key string) *mapView {
 	keys := []string{key}
 	if key == "all" {
-		keys = []string{"berlin", "hamburg", "bremen", "koeln", "muenchen", "ice"}
+		keys = []string{"berlin", "hamburg", "bremen", "koeln", "muenchen", "dortmund", "ice"}
 	}
 	view := &mapView{feeds: make(map[string]feedStatus), shared: map[int][]string{}}
 	byName := map[string][]int{}
@@ -60,6 +61,9 @@ func (cities Cities) snapshot(key string) *mapView {
 		for i, s := range n.stations {
 			s.Region = id
 			region.stations[i] = view.addStation(s, byName)
+		}
+		if id == "koeln" {
+			view.through = n.through
 		}
 		view.regions = append(view.regions, region)
 		view.feeds[id] = feedStatus{n.version, feed.Timestamp}
@@ -89,7 +93,7 @@ func (v *mapView) addStation(s Station, byName map[string][]int) int {
 				other.Modes = append(other.Modes, mode)
 			}
 		}
-		if s.Region == "bremen" && strings.HasPrefix(s.Name, "Bremen ") {
+		if (s.Region == "bremen" && strings.HasPrefix(s.Name, "Bremen ")) || (s.Region == "dortmund" && strings.HasPrefix(s.Name, "Dortmund ")) {
 			other.Name, other.Region, other.Point = s.Name, s.Region, s.Point
 		}
 		return id
@@ -118,6 +122,12 @@ func (v *mapView) window(from, to int, stops ...int) []*Ride {
 			continue
 		}
 		rides := region.net.window(region.feed, from, to)
+		if region.key == "dortmund" && len(v.through) > 0 {
+			rides = slices.DeleteFunc(rides, func(r *Ride) bool {
+				date, _, _ := strings.Cut(r.ID, "/")
+				return v.through.covers(r.Trip, date)
+			})
+		}
 		for _, ride := range rides {
 			region.identify(ride)
 		}
@@ -140,6 +150,9 @@ func (v *mapView) ride(key string) *Journey {
 		for _, t := range region.net.trips {
 			if t.id != id || !t.service.active(date, day.Weekday()) {
 				continue
+			}
+			if region.key == "dortmund" && v.through.covers(t, date) {
+				return nil
 			}
 			u := region.feed.Updates[local]
 			if !u.Matches(t.route.id) {

@@ -1,15 +1,21 @@
-"""Extract directed Munich routes from an Overpass export, independent of GTFS.
+"""Extract directed transit routes from an Overpass export, independent of GTFS.
 
-Run python tracks/munich.py munich.json with the output of this query:
+Munich: python tracks/city_routes.py munich munich.json
 [out:json][timeout:135];
 (rel[route~"^(tram|subway|bus)$"][ref](48.05,11.36,48.26,11.78);
  rel[route=train][ref~"^(S|RB|RE) *[0-9]"](48.05,11.36,48.26,11.78););
 out body; way(r);out skel geom;
+
+Dortmund: python tracks/city_routes.py dortmund dortmund.json
+[out:json][timeout:135];
+(rel[route~"^(tram|subway|light_rail|monorail|bus)$"][ref](51.41,7.29,51.61,7.65);
+ rel[route=train][ref~"^(S|RB|RE|HB|U) *[0-9]"](51.41,7.29,51.61,7.65););
+out body; way(r);out skel geom;
 Source © OpenStreetMap contributors, ODbL 1.0.
 """
+import argparse
 import gzip
 import json
-import sys
 from collections import defaultdict
 
 
@@ -48,7 +54,11 @@ def simplify(points, tolerance):
     return simplify(points[:split+1], tolerance)[:-1] + simplify(points[split:], tolerance)
 
 
-with open(sys.argv[1], encoding="utf-8") as source:
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("city", choices=("munich", "dortmund"))
+parser.add_argument("export")
+args = parser.parse_args()
+with open(args.export, encoding="utf-8") as source:
     data = json.load(source)
 if "remark" in data:
     raise ValueError(data["remark"])
@@ -59,9 +69,21 @@ for relation in data["elements"]:
         continue
     tags = relation["tags"]
     mode = tags["route"]
-    if mode == "bus" and "MVV" not in tags.get("network:short", ""):
-        continue
-    line = mode + "/" + tags["ref"].replace(" ", "")
+    ref = tags["ref"].replace(" ", "")
+    if args.city == "munich":
+        if mode == "bus" and "MVV" not in tags.get("network:short", ""):
+            continue
+    else:
+        if mode == "bus" and tags.get("network") == "Flixbus":
+            continue
+        # The VRR describes Stadtbahn services as U-Bahn and names
+        # the university monorail lines HB1 etc. OSM uses H1 etc.
+        if ref.startswith("U") and mode in ("tram", "light_rail"):
+            mode = "subway"
+        if mode == "monorail" and ref in ("H1", "H2", "H3"):
+            ref = "HB" + ref[1:]
+        ref = ref.removesuffix("(RRX)")
+    line = mode + "/" + ref
     parts = [ways[m["ref"]] for m in relation["members"]
              if m["type"] == "way" and m["role"] in ("", "forward", "backward")]
     coords = {node: (round(p["lat"], 5), round(p["lon"], 5))
@@ -75,5 +97,5 @@ export = {"source": "© OpenStreetMap contributors, ODbL 1.0",
           "date": data["osm3s"]["timestamp_osm_base"],
           "lines": {key: sorted(lines[key]) for key in sorted(lines)}}
 print(export["date"], len(lines), "lines")
-with gzip.GzipFile("tracks/munich.json.gz", "wb", mtime=0) as out:
+with gzip.GzipFile(f"tracks/{args.city}.json.gz", "wb", mtime=0) as out:
     out.write(json.dumps(export, separators=(",", ":")).encode())

@@ -45,6 +45,10 @@ func newCities(dir string) Cities {
 			name: "ICE", isICE: true, rail: rail,
 			schedule: dataset[Network]{filepath.Join(dir, "fv.zip"), func() string { return "https://download.gtfs.de/germany/fv_free/latest.zip" }, loadICE},
 		},
+		"dortmund": {
+			name: "Dortmund", local: local, rail: rail,
+			schedule: schedule("vrr.zip", dortmundPrefix, latestVRR),
+		},
 		"muenchen": {
 			name: "München", local: local, rail: rail,
 			schedule: schedule("mvv.zip", munichPrefix, func() string {

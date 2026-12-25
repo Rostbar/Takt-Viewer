@@ -11,13 +11,16 @@ import (
 )
 
 // Independent route data © OpenStreetMap contributors (ODbL 1.0).
-// See tracks/munich.py for the export query and simplification.
+// See tracks/city_routes.py for the export query and simplification.
 //
 //go:embed tracks/munich.json.gz
 var munichRoutes []byte
 
-func readMunichRoutes() (map[string][][]Point, error) {
-	r, err := gzip.NewReader(bytes.NewReader(munichRoutes))
+//go:embed tracks/dortmund.json.gz
+var dortmundRoutes []byte
+
+func readCityRoutes(routes []byte) (map[string][][]Point, error) {
+	r, err := gzip.NewReader(bytes.NewReader(routes))
 	if err != nil {
 		return nil, err
 	}
@@ -27,14 +30,14 @@ func readMunichRoutes() (map[string][][]Point, error) {
 	return data.Lines, err
 }
 
-type munichRoute struct {
+type mappedRoute struct {
 	points []Point
 	localShape
 }
 
 // Match one hop at a time. This allows partial and diverted services to use
 // their mapped sections even when the complete trip is absent from OSM.
-func munichLeg(routes []munichRoute, from, to Point, radius float64) []Point {
+func mappedLeg(routes []mappedRoute, from, to Point, radius float64) []Point {
 	limit := 1.9*meters(from, to) + 250
 	best := math.Inf(1)
 	var points []Point
@@ -68,27 +71,41 @@ func munichLeg(routes []munichRoute, from, to Point, radius float64) []Point {
 }
 
 func linkMunichPaths(n *Network) {
-	data, err := readMunichRoutes()
+	linkCityPaths(n, "München", munichRoutes)
+}
+
+func linkDortmundPaths(n *Network) {
+	linkCityPaths(n, "Dortmund", dortmundRoutes)
+}
+
+func linkCityPaths(n *Network, city string, routes []byte) {
+	data, err := readCityRoutes(routes)
 	if err != nil {
-		log.Print("Münchner Strecken: ", err)
+		log.Printf("%s, Strecken: %v", city, err)
 		return
 	}
-	modes := map[string]string{"rail": "train", "s": "train", "u": "subway", "tram": "tram", "bus": "bus"}
+	modes := map[string]string{"rail": "train", "s": "train", "u": "subway", "tram": "tram", "bus": "bus", "h": "monorail"}
 	lines := map[string][]*Trip{}
 	for _, t := range n.trips {
-		key := modes[t.route.mode] + "/" + strings.ReplaceAll(t.route.line, " ", "")
-		// Preserve richer geometry if a future MVV release provides shapes.
+		ref := strings.ReplaceAll(t.route.line, " ", "")
+		key := modes[t.route.mode] + "/" + strings.TrimSuffix(ref, "(RRX)")
+		// HB5 and HB7 are short workings along the Dortmund HB1 guideway.
+		if (key == "monorail/HB5" || key == "monorail/HB7") && len(data[key]) == 0 {
+			key = "monorail/HB1"
+		}
+		// Preserve richer geometry if a future release provides shapes.
 		if len(data[key]) > 0 && len(t.path.points) == len(t.times) {
 			lines[key] = append(lines[key], t)
 		}
 	}
 	for key, trips := range lines {
-		var routes []munichRoute
+		var routes []mappedRoute
 		for _, points := range data[key] {
-			routes = append(routes, munichRoute{points, makeLocalShape(points)})
+			routes = append(routes, mappedRoute{points, makeLocalShape(points)})
 		}
 		radius := 100.0
-		if trips[0].route.mode != "bus" && trips[0].route.mode != "tram" {
+		switch trips[0].route.mode {
+		case "u", "s", "rail":
 			radius = 220
 		}
 		// Cache by platform, not station, to preserve opposite directions.
@@ -110,7 +127,7 @@ func linkMunichPaths(n *Network) {
 						pair := [2]*Platform{t.times[i-1].stop, c.stop}
 						points, ok := legs[pair]
 						if !ok {
-							points = munichLeg(routes, pair[0].pos, pair[1].pos, radius)
+							points = mappedLeg(routes, pair[0].pos, pair[1].pos, radius)
 							legs[pair] = points
 						}
 						path.points = append(path.points, points...)

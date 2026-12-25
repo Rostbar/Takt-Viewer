@@ -222,7 +222,10 @@ function search(inputId,choose,includeLines=false){
     box.hidden=false
     const lines=new Map()
     if(includeLines) for(const v of running()) {
-      if(normalize(v.Line).startsWith(q)) lines.set(rideRegion(v)+'/'+v.Mode+'/'+v.Line,v)
+      const line=normalize(v.Line)
+      if(line.startsWith(q) || (v.Mode==='h' && line.replace(/^hb/,'hbahn').startsWith(q))){
+        lines.set(rideRegion(v)+'/'+v.Mode+'/'+v.Line,v)
+      }
     }
     const matches=searchIndex.filter(s=>s.names.some(name=>name.includes(q)))
     const score=s=>{
@@ -460,7 +463,7 @@ function showInfo(){
     const status=tr(
       count(n)+' von '+count(list.length)+' Fahrten mit Prognose',
       count(n)+' of '+count(list.length)+' trips with predictions')
-    const versionLabel=area.id==='muenchen'?tr(' · Abruf ',' · Retrieved '):tr(' · Datenstand ',' · Timetable data ')
+    const versionLabel=['muenchen','dortmund'].includes(area.id)?tr(' · Abruf ',' · Retrieved '):tr(' · Datenstand ',' · Timetable data ')
     return title+' · '+status+'<small>'+tr('Echtzeit ','Feed ')+stamp+versionLabel+esc(f.Version)+'</small>'
   }).join('')
   if(!$('about').open) $('about').showModal()
@@ -538,7 +541,7 @@ async function poll(remainingFastPolls=5){
       const cityAliases=[['Köln','Koeln','Cologne'],['München','Muenchen','Munich']]
       searchIndex=stations.map((s,id)=>{
         const full=s.Name.replace(/^(S\+U|U|S) /,'')
-        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln|München)[-, ]+/,'')
+        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln|München|Dortmund)[-, ]+/,'')
         const short=full.replace(/\(Oldb\)/gi,'')
         const names=[name,s.Name,name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof'),
           short.replace(/Hbf\b/i,'Hauptbahnhof'),short.replace(/Hauptbahnhof/i,'Hbf')]
@@ -554,6 +557,11 @@ async function poll(remainingFastPolls=5){
           }
           if(full===cityName+' Hbf') names.push(english+' central station',english+' main station')
         }
+        if(full.startsWith('Dortmund')) names.push('DO '+name)
+        if(full==='Dortmund Hbf') names.push('Dortmund main station','Dortmund central station')
+        if(full==='Dortmund Airport/Terminal') names.push('Dortmund Airport','Dortmund Flughafen','Flughafen Dortmund','DTM')
+        if(full==='Dortmund Signal-Iduna-Park') names.push('Westfalenstadion','Dortmund Westfalenstadion')
+        if(full==='Dortmund Universität S') names.push('Dortmund University','TU Dortmund')
         if(full==='München Ost') names.push('Ostbahnhof','München Ostbahnhof','Muenchen Ostbahnhof','Munich Ostbahnhof','Munich East')
         if(full==='Flughafen München') names.push('München Flughafen','Muenchen Flughafen','Munich Airport','MUC')
         return {...s,id,names:names.map(normalize)}

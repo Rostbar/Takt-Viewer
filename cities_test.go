@@ -30,6 +30,7 @@ func TestCityQueries(t *testing.T) {
 		{"", "berlin", 0},
 		{"?city=berlin", "berlin", 0},
 		{"?city=muenchen", "muenchen", 0},
+		{"?city=dortmund", "dortmund", 0},
 		{"?city=hamburg", "hamburg", now},
 	} {
 		for _, path := range []string{"stations", "live"} {
