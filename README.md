@@ -1,27 +1,29 @@
 # Takt · Berlin, Hamburg, Bremen, Lower Saxony, Cologne, Dortmund, Munich & ICE
 
-Takt is a public transport map and journey planner that runs on your Android device or computer. The desktop map shows Berlin, Hamburg, Bremen, Lower Saxony, Cologne, Dortmund and Munich together with ICE services across Germany. Click a city on the map or use the menu next to the logo to zoom in. All networks keep updating as you move around. The app supports German and English.
+Takt is a public transport map and journey planner that runs on your Android device or computer. The map shows Berlin, Hamburg, Bremen, Lower Saxony, Cologne, Dortmund and Munich together with ICE services across Germany. Click a city on the map or use the menu next to the logo to zoom in. All networks keep updating as you move around. The app supports German and English.
 
 | Network | Services on the map | Predictions |
 | --- | --- | --- |
 | Berlin | Buses, trams, U-Bahn, S-Bahn and regional trains | Available VBB updates |
-| Hamburg | Buses including XpressBus, U-Bahn, S-Bahn, regional trains and ferries | Matching S-Bahn and regional rail updates |
+| Hamburg | Buses including XpressBus, U-Bahn, S-Bahn, regional trains and ferries | Matching GTFS.DE updates for rail, buses, U-Bahn and ferries |
 | Bremen region | Buses, trams, Regio-S-Bahn, regional trains and ferries | Available VBN and GTFS.DE updates |
-| Lower Saxony (desktop) | Buses, Hanover light rail, Brunswick trams, S-Bahn and regional trains | Available Connect and GTFS.DE updates |
-| Cologne (desktop) | Buses, KVB light rail, S-Bahn and regional trains | Matching GTFS.DE updates |
-| Dortmund (desktop) | Buses, Stadtbahn, H-Bahn, S-Bahn and regional trains | Matching GTFS.DE updates |
-| Munich (desktop) | City and regional buses, trams, U-Bahn, S-Bahn and regional trains | Matching GTFS.DE updates |
-| ICE (desktop) | ICE lines in the German long-distance feed, including cross-border stops | Matching GTFS.DE rail updates |
+| Lower Saxony | Buses, Hanover light rail, Brunswick trams, S-Bahn and regional trains | Available Connect and GTFS.DE updates |
+| Cologne | Buses, KVB light rail, S-Bahn and regional trains | Matching GTFS.DE updates |
+| Dortmund | Buses, Stadtbahn, H-Bahn, S-Bahn and regional trains | Matching GTFS.DE updates |
+| Munich | City and regional buses, trams, U-Bahn, S-Bahn and regional trains | Matching GTFS.DE updates |
+| ICE | ICE lines in the German long-distance feed, including cross-border stops | Matching GTFS.DE rail updates |
 
 Berlin, Hamburg, Cologne, Dortmund and Munich include complete trips with at least one stop in the respective city. For example, the Munich network includes S-Bahn trips to the airport. The Bremen area includes VBN services around Bremen, Oldenburg, Delmenhorst and Bremerhaven, plus regional trains serving local hubs. A vehicle can travel beyond these areas.
 
 ## Android
 
-The previously built APK covers the three regional networks. This desktop update does not replace it.
+Version 2.0 includes all networks, stop favorites, the place search and the ICE map.
 
 Install the signed `Takt.apk` on a 64-bit ARM or x86 device running Android 8.0 or later with an up-to-date Android System WebView. The phone runs the map, timetable processing and route planner locally. No PC or separate server is needed.
 
-At first launch, confirm the timetable download over Wi-Fi. Allow about 210 MB for the timetable archives, plus space for updates. The app refreshes these files daily when in use, which can download a similar amount again. The three regions load one at a time to limit peak memory use. Map tiles and predictions require internet access. Live polling pauses when the app is in the background.
+On first launch or upgrade, confirm the download over Wi-Fi. Allow about 310 MB for the timetable archives, plus space for updates. Daily refreshes can use a similar amount. Networks load one at a time to limit peak memory use. Map tiles and predictions require internet access. Live polling pauses when the app is in the background.
+
+Select **Extra predictions** to include more local services in Hamburg, Cologne, Dortmund and Munich. The shared download is about 300 MB and repeats when the source changes. To change the setting, tap the status indicator and choose **Manage timetable downloads and extra predictions**. Rail, VBB and VBN predictions work independently of this option.
 
 ### Build the APK on Windows
 
@@ -32,6 +34,12 @@ Install Go 1.26.4 or newer, JDK 21, Android SDK Platform 36, Build Tools 36.1.0 
 ```
 
 The script compiles both native libraries, packages the web assets, then signs and verifies `outputs\Takt.apk`. On the first build it creates a private signing key in `$HOME\.android\takt` and stores its password using Windows DPAPI. Use the same Windows account and key directory for updates. Use `-KeyDir` to choose another private location. Keep the key and password files out of version control.
+
+## GitHub builds
+
+[Build Takt](https://github.com/Rostbar/Takt-Viewer/actions/workflows/build.yml) tests the app on pull requests and pushes to main. Main pushes and manual runs also provide `Takt.exe` and `Takt-Test.apk` as artifacts for 14 days.
+
+**Takt Test** installs alongside the regular Android app. Each run uses a temporary signing key, so uninstall the previous **Takt Test** before installing another test build. This clears its own data. Keep the regular app installed to preserve its settings and favorites. The regular signing key stays on the developer's computer. To make a test build locally, use `.\android\build.ps1 -TestBuild`.
 
 ## Desktop
 
@@ -46,7 +54,7 @@ On Windows, run `go build -o Takt.exe .` and double-click `Takt.exe`. The app op
 
 Start with [the overview](http://127.0.0.1:8765/?city=all) or jump straight to [Berlin](http://127.0.0.1:8765/?city=berlin), [Hamburg](http://127.0.0.1:8765/?city=hamburg), [Bremen](http://127.0.0.1:8765/?city=bremen), [Lower Saxony](http://127.0.0.1:8765/?city=niedersachsen), [Cologne](http://127.0.0.1:8765/?city=koeln), [Dortmund](http://127.0.0.1:8765/?city=dortmund) or [Munich](http://127.0.0.1:8765/?city=muenchen). Choose [ICE map](http://127.0.0.1:8765/?city=ice) to see only ICE trains across Germany. Returning to a city restores your local transport filters. Takt remembers the last view in your browser.
 
-The desktop app caches about 310 MB of compressed timetables in the `data` folder next to the executable. It checks for timetable updates daily. For local predictions in Cologne, Dortmund and Munich, the first run also downloads a shared national index of about 291 MB in the background. Takt keeps a compressed subset for the selected operators (about 43 MB) and checks for changes before downloading the index again. Each network becomes available as it finishes loading. Allow some time and memory for processing the timetables. Map tiles, timetable refreshes and live predictions require internet access. No API key is required.
+The desktop app caches about 310 MB of compressed timetables in the `data` folder next to the executable. It checks for timetable updates daily. For local predictions in Hamburg, Cologne, Dortmund and Munich, the first run also downloads a shared national index of about 291 MB in the background. Takt keeps a compressed subset for the selected operators (about 60 MB) and checks for changes before downloading the index again. Each network becomes available as it finishes loading. Allow some time and memory for processing the timetables. Map tiles, timetable refreshes and live predictions require internet access. No API key is required.
 
 ## Explore the network
 
@@ -78,7 +86,7 @@ VRS and VRR both list through trains between Dortmund and Cologne, including RE1
 
 For these three cities, Takt matches the GTFS.DE local and regional timetables to operator trips using service date, line, stop order, location and time. Only unambiguous matches receive predictions. Local timetables remain usable while this data loads.
 
-Hamburg uses the hvv timetable and route geometry. To translate GTFS.DE rail updates to hvv trips, Takt checks the line, service date, stop order, coordinates and scheduled times. Ambiguous matches are discarded. Buses, U-Bahn trains and ferries in Hamburg use the timetable. If the real-time feed is unavailable or more than three minutes old, the map falls back to the timetable.
+Hamburg uses the hvv timetable and route geometry. To translate GTFS.DE rail updates to hvv trips, Takt checks the line, service date, stop order, coordinates and scheduled times. Ambiguous matches are discarded. For buses, U-Bahn trains and ferries, Takt also checks the GTFS.DE local timetable. A vehicle uses scheduled times until a recent update can be matched to its trip. If the real-time feed is unavailable or more than three minutes old, the map falls back to the timetable.
 
 Bremen and Lower Saxony share one Connect timetable download and prediction feed. Takt selects journeys with a stop inside the state boundary and keeps their full itineraries. Trips already covered by the Bremen area count towards Bremen. For buses entering Hamburg, Takt gives priority to hvv when the line runs there on the same day. Regional rail data fills gaps in the Connect timetable. Trains serving Hamburg use hvv. Regional totals reflect the source networks, so a geographic area can contain vehicles counted under neighboring networks.
 
@@ -88,7 +96,7 @@ Takt matches Connect updates using trip IDs and stop sequences, including after 
 
 Timetables and real-time updates from [Verkehrsverbund Berlin-Brandenburg GmbH (VBB)](https://unternehmen.vbb.de/digitale-services/datensaetze) are adapted under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [VBB GTFS Realtime](https://production.gtfsrt.vbb.de/) for feed availability.
 
-Hamburg timetable and routes adapted from [Hamburger Verkehrsverbund GmbH, via Transparenzportal Hamburg](https://suche.transparenz.hamburg.de/dataset?q=hvv+gtfs) under [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0). Rail matching uses the [GTFS.DE regional timetable based on DELFI data](https://gtfs.de/de/feeds/de_rv/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [GTFS.DE real-time data](https://gtfs.de/de/realtime/) is adapted to hvv trip identifiers under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+Hamburg timetable and routes adapted from [Hamburger Verkehrsverbund GmbH, via Transparenzportal Hamburg](https://suche.transparenz.hamburg.de/dataset?q=hvv+gtfs) under [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0). Matching uses the [GTFS.DE local timetable](https://gtfs.de/de/feeds/de_nv/) and the [GTFS.DE regional timetable based on DELFI data](https://gtfs.de/de/feeds/de_rv/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [GTFS.DE real-time data](https://gtfs.de/de/realtime/) is adapted to hvv trip identifiers under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 Bremen and Lower Saxony timetables adapted from the [VBN feed distributed by Transitous](https://github.com/public-transport/transitous/blob/main/feeds/de.json) and [real-time updates from Verkehrsverbund Bremen/Niedersachsen](https://www.vbn.de/service/entwicklerinfos/open-data-und-open-service) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The regional rail timetable and predictions come from GTFS.DE under the licenses above.
 

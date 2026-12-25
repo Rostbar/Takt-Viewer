@@ -95,6 +95,8 @@ func readNational(path string, kind nationalFeed) (*railTimetable, error) {
 					if line == "U43" || line == "U44" {
 						mode = "u"
 					}
+				case "4":
+					mode = "ferry"
 				case "7":
 					mode = "h"
 				case "1":
@@ -117,9 +119,9 @@ func readNational(path string, kind nationalFeed) (*railTimetable, error) {
 			group = r[0]
 		}
 		p := &Platform{id: r[0], pos: point(r[1], r[2]), name: r[3], group: group, station: -1}
-		p.inCity = localArea(p.pos) || (kind == regional && (bremenRailStop(p) || inLowerSaxony(p.pos)))
+		p.inCity = localArea(p.pos) || (kind == localTransit && hamburgArea(p.pos)) || (kind == regional && (bremenRailStop(p) || inLowerSaxony(p.pos)))
 		stops[r[0]] = p
-		if kind == regional && !inLowerSaxony(p.pos) && p.pos[0] >= 53.36 && p.pos[0] <= 53.76 && p.pos[1] >= 9.65 && p.pos[1] <= 10.40 {
+		if kind == regional && !inLowerSaxony(p.pos) && hamburgArea(p.pos) {
 			hamburg[r[0]] = true
 		}
 	})
@@ -144,29 +146,39 @@ func readNational(path string, kind nationalFeed) (*railTimetable, error) {
 		}
 	}
 
-	// Index local IDs first so only their complete stop sequences (including
-	// calls outside both regions) are held in memory. Row order is unspecified.
-	local := map[string]*Trip{}
+	// Count every stop (including those outside the area), so the mobile
+	// index can allocate each selected trip's timing slice only once.
+	type tripSize struct {
+		count int
+		keep  bool
+	}
+	sizes := map[string]tripSize{}
 	err = a.read("stop_times", "trip_id stop_id", func(r []string) {
+		size := sizes[r[0]]
+		size.count++
 		if p := stops[r[1]]; p != nil && (ice || p.inCity || hamburg[r[1]]) {
-			local[r[0]] = nil
+			size.keep = true
 		}
+		sizes[r[0]] = size
 	})
 	if err != nil {
 		return nil, err
 	}
+	local := map[string]*Trip{}
 	err = a.read("trips", "trip_id route_id service_id", func(r []string) {
-		if _, ok := local[r[0]]; !ok {
+		size := sizes[r[0]]
+		if !size.keep {
 			return
 		}
 		route, ok := routes[r[1]]
 		if service := services[r[2]]; service != nil && ok {
-			local[r[0]] = &Trip{id: r[0], route: route, service: service}
+			local[r[0]] = &Trip{id: r[0], route: route, service: service, times: make([]Timing, 0, size.count)}
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
+	sizes = nil
 	err = a.read("stop_times", "trip_id stop_id stop_sequence arrival_time departure_time pickup_type drop_off_type", func(r []string) {
 		trip := local[r[0]]
 		if trip == nil {
@@ -309,7 +321,7 @@ func railStopsMatch(source, target []Timing) bool {
 }
 
 func isLocalMode(mode string) bool {
-	return mode == "tram" || mode == "bus" || mode == "u" || mode == "h"
+	return mode == "tram" || mode == "bus" || mode == "u" || mode == "h" || mode == "ferry"
 }
 
 func railTarget(source *Trip, candidates []*Trip, date string, weekday time.Weekday) *Trip {

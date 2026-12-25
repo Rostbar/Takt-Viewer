@@ -5,7 +5,8 @@ param(
     [string]$Jdk = $env:JAVA_HOME,
     [string]$BuildTools = "36.1.0",
     [string]$KeyDir = "$env:USERPROFILE\.android\takt",
-    [string]$Output = "$PSScriptRoot\..\outputs\Takt.apk"
+    [string]$Output = "$PSScriptRoot\..\outputs\Takt.apk",
+    [switch]$TestBuild
 )
 $ErrorActionPreference = 'Stop'
 if (!$Sdk) { $Sdk = $env:ANDROID_HOME }
@@ -26,11 +27,16 @@ $previous = @{}
 foreach ($name in 'GOOS','GOARCH','CC','CGO_ENABLED','TAKT_KEY_PASSWORD') {
     $previous[$name] = [Environment]::GetEnvironmentVariable($name)
 }
+if ($TestBuild -and !$PSBoundParameters.ContainsKey('Output')) {
+    $Output = "$PSScriptRoot\..\outputs\Takt-Test.apk"
+}
 $Output = [IO.Path]::GetFullPath($Output)
 $KeyDir = [IO.Path]::GetFullPath($KeyDir)
+$testKey = $null
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $stage = Join-Path $PWD ('work\apk-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    if ($TestBuild) { $KeyDir = Join-Path $stage 'test-signing' }
     foreach ($folder in @("$stage\classes","$stage\dex",$KeyDir,(Split-Path -Parent $Output))) {
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
     }
@@ -51,7 +57,18 @@ try {
 
     & $aapt compile --dir android\res -o "$stage\resources.zip"
     Assert-ToolSuccess 'aapt2 compile'
-    & $aapt link -I $platform --manifest android\AndroidManifest.xml -A web -o "$stage\base.apk" "$stage\resources.zip"
+    $manifest = 'android\AndroidManifest.xml'
+    if ($TestBuild) {
+        # Keep test installs separate and leave the JNI class name unchanged.
+        [xml]$xml = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8
+        $android = 'http://schemas.android.com/apk/res/android'
+        $xml.manifest.package = 'de.rostbar.takt.ci'
+        $null = $xml.manifest.application.SetAttribute('label', $android, 'Takt Test')
+        $null = $xml.manifest.application.activity.SetAttribute('name', $android, 'de.rostbar.takt.MainActivity')
+        $manifest = Join-Path $stage 'AndroidManifest.xml'
+        $xml.Save($manifest)
+    }
+    & $aapt link -I $platform --manifest $manifest -A web -o "$stage\base.apk" "$stage\resources.zip"
     Assert-ToolSuccess 'aapt2 link'
     & "$Jdk\bin\javac.exe" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools\core-lambda-stubs.jar;$platform" -d "$stage\classes" android\MainActivity.java
     Assert-ToolSuccess 'javac'
@@ -68,7 +85,7 @@ try {
     # protected by Windows DPAPI for this Windows account.
     $key = Join-Path $KeyDir 'takt.p12'
     $password = Join-Path $KeyDir 'takt.dpapi'
-    if (Test-Path -LiteralPath $key) {
+    if (!$TestBuild -and (Test-Path -LiteralPath $key)) {
         $secure = Get-Content -LiteralPath $password -Raw | ForEach-Object { ConvertTo-SecureString $_.Trim() }
         $env:TAKT_KEY_PASSWORD = [Net.NetworkCredential]::new('', $secure).Password
     } else {
@@ -77,7 +94,11 @@ try {
         $rng.GetBytes($bytes)
         $rng.Dispose()
         $env:TAKT_KEY_PASSWORD = [Convert]::ToBase64String($bytes)
-        ConvertTo-SecureString $env:TAKT_KEY_PASSWORD -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $password -Encoding ASCII
+        if ($TestBuild) {
+            $testKey = $key
+        } else {
+            ConvertTo-SecureString $env:TAKT_KEY_PASSWORD -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $password -Encoding ASCII
+        }
         & "$Jdk\bin\keytool.exe" -genkeypair -storetype PKCS12 -keystore $key -storepass:env TAKT_KEY_PASSWORD -alias takt -keyalg RSA -keysize 3072 -dname 'CN=Takt Viewer' -validity 10000
         Assert-ToolSuccess 'keytool'
     }
@@ -94,4 +115,7 @@ try {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
     }
     Pop-Location
+    if ($testKey -and (Test-Path -LiteralPath $testKey)) {
+        Remove-Item -LiteralPath $testKey -Force
+    }
 }

@@ -51,7 +51,7 @@ func Java_de_rostbar_takt_MainActivity_initialize(env *C.JNIEnv, _ C.jclass, dir
 	defer runtime.UnlockOSThread()
 	phoneInit.Do(func() {
 		loads = make(chan struct{}, 1)
-		debug.SetMemoryLimit(704 << 20)
+		debug.SetMemoryLimit(1280 << 20)
 		debug.SetGCPercent(50)
 		runtime.GOMAXPROCS(min(runtime.GOMAXPROCS(0), 4))
 		phoneCities = newCities(readJava(env, dir))
@@ -59,7 +59,8 @@ func Java_de_rostbar_takt_MainActivity_initialize(env *C.JNIEnv, _ C.jclass, dir
 }
 
 //export Java_de_rostbar_takt_MainActivity_active
-func Java_de_rostbar_takt_MainActivity_active(env *C.JNIEnv, _ C.jclass, active C.jboolean) {
+func Java_de_rostbar_takt_MainActivity_active(env *C.JNIEnv, _ C.jclass, active, extra C.jboolean) {
+	skipLocalPredictions.Store(extra == 0)
 	pausePredictions.Store(active == 0)
 }
 

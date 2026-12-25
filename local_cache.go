@@ -18,7 +18,7 @@ import (
 // localTimetable caches a selection of operators and reuses it on network
 // failure. The GTFS.DE feed usually spans several daily timetable refreshes.
 func localTimetable(dir string) (string, error) {
-	path := filepath.Join(dir, "local-nv-v2.zip")
+	path := filepath.Join(dir, "local-nv-v3.zip")
 	modified := ""
 	cached := false
 	if file, err := zip.OpenReader(path); err == nil {
@@ -69,7 +69,7 @@ func refreshLocal(path, modified string) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	log.Println("Lade GTFS.DE Nahverkehr für Köln, München und Dortmund …")
+	log.Println("Lade GTFS.DE Nahverkehr für Hamburg, Köln, München und Dortmund …")
 	const maxSize = 450 << 20
 	n, err := io.Copy(tmp, io.LimitReader(res.Body, maxSize+1))
 	closeErr := tmp.Close()
@@ -171,7 +171,7 @@ func writeLocalSubset(a archive, out *zip.Writer) error {
 	agencies, routes, trips := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	if err := filter("agency", "agency_id agency_name agency_url agency_timezone agency_lang", func(r []string) bool {
 		switch r[1] {
-		case "Verkehrsverbund Rhein-Sieg", "Stadtwerke München", "Münchner Verkehrs- und Tarifverbund", "Regionalverkehr Oberbayern",
+		case "Hamburger Verkehrsverbund", "Verkehrsverbund Rhein-Sieg", "Stadtwerke München", "Münchner Verkehrs- und Tarifverbund", "Regionalverkehr Oberbayern",
 			"Dortmunder Stadtwerke DSW", "Bochum-Gelsenkirchener Straßenbahnen AG", "Hagener Straßenbahn AG",
 			"Straßenbahn Herne – Castrop-Rauxel GmbH", "Verkehrsgesellschaft Ennepe-Ruhr mbH", "Vestische Straßenbahnen GmbH":
 		default:

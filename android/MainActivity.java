@@ -13,6 +13,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
 
@@ -26,8 +27,9 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/index.html";
+    private static final String EXTRA = "extraPredictionsV2";
     private static native void initialize(String dir);
-    private static native void active(boolean foreground);
+    private static native void active(boolean foreground, boolean extra);
     private static native byte[] query(String uri);
 
     private WebView map;
@@ -53,30 +55,48 @@ public final class MainActivity extends Activity {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
 
-        File data = new File(getNoBackupFilesDir(), "timetables");
-        if (getPreferences(MODE_PRIVATE).getBoolean("initialDownload", false)) {
-            startMap(data);
+        if (getPreferences(MODE_PRIVATE).contains(EXTRA)) {
+            startMap();
         } else {
-            boolean de = Locale.getDefault().getLanguage().equals("de");
-            new AlertDialog.Builder(this)
-                .setTitle(de ? "Fahrpläne herunterladen" : "Download timetables")
-                .setMessage(de
-                    ? "Takt lädt rund 210 MB für Berlin, Hamburg und die Region Bremen. Die Fahrpläne bleiben auf diesem Gerät. Bei täglicher Aktualisierung kann dieselbe Datenmenge erneut anfallen. Karten und Live-Prognosen benötigen zusätzlich Internet. Wir empfehlen WLAN."
-                    : "Takt will download about 210 MB for Berlin, Hamburg and the Bremen region. Timetables are stored on this device. Daily updates can use the same amount of data again. Maps and live predictions use additional data. Wi-Fi is recommended.")
-                .setPositiveButton(de ? "Herunterladen" : "Download", (dialog, which) -> {
-                    getPreferences(MODE_PRIVATE).edit().putBoolean("initialDownload", true).apply();
-                    startMap(data);
-                })
-                .setNegativeButton(android.R.string.cancel, (dialog, which) -> finish())
-                .setOnCancelListener(dialog -> finish())
-                .show();
+            chooseData(Locale.getDefault().getLanguage().equals("de"));
         }
     }
 
-    private void startMap(File data) {
+    private boolean extraPredictions() {
+        return getPreferences(MODE_PRIVATE).getBoolean(EXTRA, false);
+    }
+
+    private void chooseData(boolean de) {
+        boolean initial = map == null;
+        CheckBox extra = new CheckBox(this);
+        extra.setChecked(extraPredictions());
+        extra.setText(de ? "Zusätzliche Prognosen (+300 MB)" : "Extra predictions (+300 MB)");
+        int margin = Math.round(20 * getResources().getDisplayMetrics().density);
+        FrameLayout options = new FrameLayout(this);
+        options.setPadding(margin, margin / 2, margin, 0);
+        options.addView(extra);
+        new AlertDialog.Builder(this)
+            .setTitle(de ? "Fahrpläne und Prognosen" : "Timetables and predictions")
+            .setMessage(de
+                ? "Die Fahrpläne für alle Regionen und ICEs brauchen rund 310 MB. Tägliche Updates können ähnlich groß sein. Karten und Prognosen verbrauchen weitere Daten. Wir empfehlen WLAN.\n\nFür zusätzliche Prognosen im Nahverkehr in Hamburg, Köln, Dortmund und München lädt Takt rund 300 MB, bei Änderungen erneut. Du kannst diese Auswahl unter „Über Takt“ ändern."
+                : "Timetables for all regions and ICE trains use about 310 MB. Daily updates can be as large. Maps and predictions use additional data. Wi-Fi is recommended.\n\nExtra local predictions in Hamburg, Cologne, Dortmund and Munich need another 300 MB download, repeated when the file changes. You can change this setting in About Takt.")
+            .setView(options)
+            .setPositiveButton(initial ? (de ? "Herunterladen" : "Download") : (de ? "Speichern" : "Save"),
+                (dialog, which) -> {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean(EXTRA, extra.isChecked()).apply();
+                    if (initial) startMap();
+                    else active(true, extra.isChecked());
+                })
+            .setNegativeButton(android.R.string.cancel, (dialog, which) -> { if (initial) finish(); })
+            .setOnCancelListener(dialog -> { if (initial) finish(); })
+            .show();
+    }
+
+    private void startMap() {
+        File data = new File(getNoBackupFilesDir(), "timetables");
         System.loadLibrary("takt");
         initialize(data.getAbsolutePath());
-        active(true);
+        active(true, extraPredictions());
         map = new WebView(this);
         map.setBackgroundColor(Color.TRANSPARENT);
         map.getSettings().setJavaScriptEnabled(true);
@@ -134,7 +154,13 @@ public final class MainActivity extends Activity {
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             if (!"https".equals(uri.getScheme())) return true;
-            if (HOST.equals(uri.getHost())) return false;
+            if (HOST.equals(uri.getHost())) {
+                if (!"/timetables".equals(uri.getPath())) return false;
+                if (request.hasGesture() && request.isForMainFrame()) {
+                    chooseData("de".equals(uri.getQueryParameter("lang")));
+                }
+                return true;
+            }
             if (request.hasGesture() && request.isForMainFrame()) {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -155,13 +181,13 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() { goBack(); }
 
     @Override protected void onPause() {
-        if (map != null) { active(false); map.onPause(); map.pauseTimers(); }
+        if (map != null) { active(false, extraPredictions()); map.onPause(); map.pauseTimers(); }
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (map != null) { active(true); map.resumeTimers(); map.onResume(); }
+        if (map != null) { active(true, extraPredictions()); map.resumeTimers(); map.onResume(); }
     }
 
     @Override protected void onDestroy() {

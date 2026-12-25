@@ -518,6 +518,10 @@ function clickMap(item){
 }
 
 function showInfo(){
+  if(location.hostname==='appassets.androidplatform.net'){
+    $('phoneData').hidden=false
+    $('phoneData').querySelector('a').href='/timetables?lang='+document.documentElement.lang
+  }
   const active=running()
   $('summary').innerHTML=regionNames.map(area=>{
     const f=feeds[area.id]

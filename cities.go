@@ -10,13 +10,14 @@ import (
 )
 
 type City struct {
-	name     string
-	schedule dataset[Network]
-	rail     *railSource
-	isBremen bool
-	isICE    bool
-	local    *localSource
-	feedURL  string
+	name      string
+	schedule  dataset[Network]
+	rail      *railSource
+	isBremen  bool
+	isHamburg bool
+	isICE     bool
+	local     *localSource
+	feedURL   string
 
 	start       sync.Once
 	network     atomic.Pointer[Network]
@@ -65,7 +66,7 @@ func newCities(dir string) Cities {
 			feedURL:  "https://production.gtfsrt.vbb.de/data",
 		},
 		"hamburg": {
-			name:     "Hamburg",
+			name: "Hamburg", isHamburg: true, local: local,
 			schedule: schedule("hvv.zip", "de:02000:", latestHVV),
 			rail:     rail,
 		},
@@ -84,6 +85,7 @@ func newCities(dir string) Cities {
 // On phones only one compressed timetable is expanded at a time.
 var loads = make(chan struct{}, 3)
 var pausePredictions atomic.Bool
+var skipLocalPredictions atomic.Bool
 
 func (c *City) load(refresh bool) (*Network, error) {
 	loads <- struct{}{}
@@ -109,7 +111,7 @@ func (c *City) run() {
 		log.Println(c.name, "Fahrplan nicht verfügbar. Neuer Versuch in einer Minute.", err)
 		time.Sleep(time.Minute)
 	}
-	if c.local != nil && runtime.GOOS != "android" {
+	if c.local != nil {
 		go c.pollLocal()
 	}
 	if c.feedURL != "" {
@@ -233,10 +235,10 @@ func (c *City) pollRail() {
 					if state := n.lowerSaxony; state != nil {
 						state.regional.Store(state.lowerRailUpdates(index, rt))
 					}
-				case c.local != nil:
-					matched = matchNational(index.cityRail, n, rt, false)
-				default:
+				case c.isHamburg:
 					matched = index.match(n, rt)
+				default:
+					matched = matchNational(index.cityRail, n, rt, false)
 				}
 				if len(matched.Updates) == 0 {
 					matched = nil

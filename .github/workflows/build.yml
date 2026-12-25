@@ -1,0 +1,88 @@
+name: Build Takt
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-takt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and build Windows and Android
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Test Go and browser code
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test ./...
+          go vet ./...
+          node --check web/app.js
+          node --check web/map.js
+          node --check web/ui.js
+          node --test tests/*.test.mjs
+
+      - name: Build Windows executable
+        run: go build -trimpath -ldflags="-s -w" -o outputs/Takt.exe .
+
+      - name: Upload Windows executable
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: outputs/Takt.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build and verify Android test APK
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          $sdk = $env:ANDROID_HOME
+          $tools = '36.1.0'
+          $ndk = '30.0.16248370'
+          # Prefer the packages on the hosted image. Install any missing pinned versions.
+          $packages = @("platforms;android-36", "build-tools;$tools", "ndk;$ndk")
+          $missing = @($packages | Where-Object { !(Test-Path -LiteralPath (Join-Path $sdk $_.Replace(';','\'))) })
+          if ($missing.Count) {
+            & "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" --install @missing
+          }
+
+          # A new disposable key signs each run. No release key is available to CI.
+          .\android\build.ps1 -Sdk $sdk -Ndk "$sdk\ndk\$ndk" -BuildTools $tools -TestBuild
+          $info = & "$sdk\build-tools\$tools\aapt2.exe" dump badging outputs/Takt-Test.apk
+          if (-not ($info -match "^package: name='de\.rostbar\.takt\.ci'")) {
+            throw 'Unexpected Android test package name'
+          }
+
+      - name: Upload Android test APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: outputs/Takt-Test.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
