@@ -12,14 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
 	"time"
 )
 
-// cologneTimetable caches only VRS records and reuses them on network
+// localTimetable caches only records for Local and Munich and reuses them on network
 // failure. The GTFS.DE feed usually spans several daily timetable refreshes.
-func cologneTimetable(dir string) (string, error) {
-	path := filepath.Join(dir, "koeln-nv.zip")
+func localTimetable(dir string) (string, error) {
+	path := filepath.Join(dir, "local-nv.zip")
 	modified := ""
 	cached := false
 	if file, err := zip.OpenReader(path); err == nil {
@@ -30,16 +29,16 @@ func cologneTimetable(dir string) (string, error) {
 			return path, nil
 		}
 	}
-	if err := refreshCologne(path, modified); err != nil {
+	if err := refreshLocal(path, modified); err != nil {
 		if !cached {
 			return "", err
 		}
-		log.Println("Kölner Echtzeit-Zuordnung aus lokalem Fahrplan:", err)
+		log.Println("Kölner und Münchner Echtzeit-Zuordnung aus lokalem Fahrplan:", err)
 	}
 	return path, nil
 }
 
-func refreshCologne(path, modified string) error {
+func refreshLocal(path, modified string) error {
 	req, err := http.NewRequest(http.MethodGet, "https://download.gtfs.de/germany/nv_free/latest.zip", nil)
 	if err != nil {
 		return err
@@ -70,7 +69,7 @@ func refreshCologne(path, modified string) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	log.Println("Lade GTFS.DE Nahverkehr für Kölner Prognosen …")
+	log.Println("Lade GTFS.DE Nahverkehr für Kölner und Münchner Prognosen …")
 	const maxSize = 450 << 20
 	n, err := io.Copy(tmp, io.LimitReader(res.Body, maxSize+1))
 	closeErr := tmp.Close()
@@ -88,12 +87,12 @@ func refreshCologne(path, modified string) error {
 			return err
 		}
 	}
-	return compactCologne(tmp.Name(), path)
+	return compactLocal(tmp.Name(), path)
 }
 
-// Compact the GTFS.DE national bus and tram feed before keeping it on disk.
+// Compact the GTFS.DE national local transport feed before keeping it on disk.
 // Preserve its modification timestamp separately from our daily cache check.
-func compactCologne(source, target string) error {
+func compactLocal(source, target string) error {
 	in, err := zip.OpenReader(source)
 	if err != nil {
 		return err
@@ -108,7 +107,7 @@ func compactCologne(source, target string) error {
 		files[f.Name] = f
 	}
 
-	temp, err := os.CreateTemp(filepath.Dir(target), "takt-koeln-*.zip")
+	temp, err := os.CreateTemp(filepath.Dir(target), "takt-city-*.zip")
 	if err != nil {
 		return err
 	}
@@ -118,7 +117,7 @@ func compactCologne(source, target string) error {
 	if err = out.SetComment(info.ModTime().UTC().Format(http.TimeFormat)); err != nil {
 		return err
 	}
-	if err = writeCologneSubset(files, out); err != nil {
+	if err = writeLocalSubset(files, out); err != nil {
 		return err
 	}
 	if err = out.Close(); err != nil {
@@ -130,7 +129,7 @@ func compactCologne(source, target string) error {
 	return os.Rename(temp.Name(), target)
 }
 
-func writeCologneSubset(a archive, out *zip.Writer) error {
+func writeLocalSubset(a archive, out *zip.Writer) error {
 	// Parse calendars before replacing a usable cache, since zip.Writer.Copy
 	// preserves compressed bytes without verifying their checksum.
 	if _, err := a.services(); err != nil {
@@ -164,14 +163,16 @@ func writeCologneSubset(a archive, out *zip.Writer) error {
 			return err
 		}
 		if rows == 0 {
-			return fmt.Errorf("keine VRS-Daten in %s.txt", name)
+			return fmt.Errorf("keine Nahverkehrs-Daten in %s.txt", name)
 		}
 		w.Flush()
 		return w.Error()
 	}
 	agencies, routes, trips := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	if err := filter("agency", "agency_id agency_name agency_url agency_timezone agency_lang", func(r []string) bool {
-		if r[1] != "Verkehrsverbund Rhein-Sieg" {
+		switch r[1] {
+		case "Verkehrsverbund Rhein-Sieg", "Stadtwerke München", "Münchner Verkehrs- und Tarifverbund", "Regionalverkehr Oberbayern":
+		default:
 			return false
 		}
 		agencies[r[0]] = true
@@ -198,7 +199,7 @@ func writeCologneSubset(a archive, out *zip.Writer) error {
 		return err
 	}
 
-	stops, err := filterCologneTimes(a, out, trips)
+	stops, err := filterLocalTimes(a, out, trips)
 	if err != nil {
 		return err
 	}
@@ -222,14 +223,14 @@ func writeCologneSubset(a archive, out *zip.Writer) error {
 		return err
 	}
 	if len(stops) != 0 {
-		return fmt.Errorf("fehlende VRS-Haltestellen: %d", len(stops))
+		return fmt.Errorf("fehlende Nahverkehrs-Haltestellen: %d", len(stops))
 	}
 	return nil
 }
 
 // The national stop_times table expands to over 1 GB. GTFS.DE emits
 // unquoted alphanumeric IDs. Skip unrelated rows without allocating strings.
-func filterCologneTimes(a archive, out *zip.Writer, trips map[string]bool) (map[string]bool, error) {
+func filterLocalTimes(a archive, out *zip.Writer, trips map[string]bool) (map[string]bool, error) {
 	f := a["stop_times.txt"]
 	if f == nil {
 		return nil, fmt.Errorf("stop_times.txt fehlt")
@@ -260,7 +261,7 @@ func filterCologneTimes(a archive, out *zip.Writer, trips map[string]bool) (map[
 		_, rest, _ = bytes.Cut(rest, []byte(","))
 		stop, _, ok := bytes.Cut(rest, []byte(","))
 		if !ok || len(stop) == 0 || bytes.Count(row, []byte(",")) != 6 {
-			return nil, fmt.Errorf("ungültige VRS-Haltezeit")
+			return nil, fmt.Errorf("ungültige Nahverkehrs-Haltezeit")
 		}
 		if !stops[string(stop)] {
 			stops[string(stop)] = true

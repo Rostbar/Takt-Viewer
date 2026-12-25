@@ -5,14 +5,15 @@ export const cities = {
   berlin: {id:'berlin', name:'Berlin', center:[52.5188,13.395]},
   hamburg: {id:'hamburg', name:'Hamburg', center:[53.551,9.992]},
   bremen: {id:'bremen', name:'Bremen', center:[53.078,8.809]},
-  koeln: {id:'koeln', get name(){return tr('Köln','Cologne')}, center:[50.9403,6.956]}
+  koeln: {id:'koeln', get name(){return tr('Köln','Cologne')}, center:[50.9403,6.956]},
+  muenchen: {id:'muenchen', get name(){return tr('München','Munich')}, center:[48.1392,11.5669]}
 }
 // The long-distance network has a map view but no city pin.
 export const networks = {
   ...cities,
   ice: {id:'ice', get name(){return tr('Deutschland','Germany')}, center:[51.1,10.45], bounds:[[47.25,5.85],[55.05,15.1]]}
 }
-const overview = {id:'all',center:[52.25,10.38],bounds:[[50.55,6.15],[54.1,14.22]]}
+const overview = {id:'all',center:[51.05,10.19],bounds:[[47.7,6.15],[54.1,14.22]]}
 const picker = document.getElementById('city')
 export let city
 export function chooseCity(id) {
@@ -32,8 +33,8 @@ export function tr(de,en) {
 
 function initLanguage() {
   document.documentElement.lang = lang
-  document.title = tr('Takt · Berlin, Hamburg, Bremen, Köln und ICE','Takt · Berlin, Hamburg, Bremen, Cologne and ICE')
-  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Köln und das ICE-Netz','Berlin, Hamburg, Bremen, Cologne and the ICE network'))
+  document.title = tr('Takt · Berlin, Hamburg, Bremen, Köln, München und ICE','Takt · Berlin, Hamburg, Bremen, Cologne, Munich and ICE')
+  document.getElementById('map').setAttribute('aria-label',tr('Berlin, Hamburg, Bremen, Köln, München und das ICE-Netz','Berlin, Hamburg, Bremen, Cologne, Munich and the ICE network'))
   for (const element of document.querySelectorAll('[data-en]')) {
     const label = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
     if (!label) continue

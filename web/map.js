@@ -7,10 +7,14 @@ const areas=Object.values(cities)
 const compact=()=>window.innerWidth<=720
 const xy=p=>[p[1],p[0]]
 function padding(){
+  const overview=city.id==='all' && (mode==='all' || (mode==='plan' && !route.length))
   if(compact()){
     const sheet= Math.min($('panel').getBoundingClientRect().height+50,innerHeight*.59)
+    // Reserve room for the five pins while the initial loading panel is open.
+    if(overview) return {left:40, right:88, top:90, bottom:Math.min(sheet,innerHeight*.32)}
     return {left:27, right:63, top:72, bottom:sheet}
   }
+  if(overview) return {left:425, right:103, top:94, bottom:65}
   return {left:409, right:82, top:72, bottom:65}
 }
 
@@ -396,11 +400,14 @@ function areaPins(zoom){
   const show=zoom<9.5 && city.id!=='ice' && (mode==='all' || (mode==='plan' && !route.length))
   $('cities').hidden=!show
   if(!show) return
+  // Leave room between Bremen and Cologne when the map fits all five cities.
+  $('cities').classList.toggle('compactPins',compact() || zoom<6)
+  $('cities').classList.toggle('shortPins',zoom<6)
   for(const area of areas){
     const button=$('pin-'+area.id), p=project(area.center)
     button.hidden=!inView(p,0)
     if(button.hidden) continue
-    const down=area.id==='bremen'
+    const down=area.id==='bremen' || (area.id==='koeln' && zoom<6)
     button.style.left=Math.round(p.x)+'px'
     button.style.top=Math.round(p.y)+'px'
     button.classList.toggle('below',down)

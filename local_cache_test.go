@@ -1,0 +1,85 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestCompactLocal(t *testing.T) {
+	dir := t.TempDir()
+	input, target := filepath.Join(dir, "national.zip"), filepath.Join(dir, "local-nv.zip")
+	tables := map[string]string{
+		"agency":         "agency_id,agency_name,agency_url,agency_timezone,agency_lang\n1,Verkehrsverbund Rhein-Sieg,,,\n2,Other,,,\n3,Stadtwerke München,,,\n4,Münchner Verkehrs- und Tarifverbund,,,",
+		"routes":         "route_long_name,route_short_name,agency_id,route_type,route_id\n,1,1,0,a\n,1,2,0,b\n,U3,3,1,c\n,221,4,3,d",
+		"trips":          "route_id,service_id,trip_id\na,1,x\nb,1,xx\nc,1,u\nd,1,m",
+		"stops":          "stop_name,parent_station,stop_id,stop_lat,stop_lon,location_type\nParent,,p,51,7,1\nPlatform,p,q,51,7,\nOther,,s,51,8,\nTerminus,,r,51,6,\nMunich,,h,48.14,11.56,\nEast,,i,48.13,11.60,",
+		"stop_times":     "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\nx,08:00:00,08:00:00,q,0,,\nxx,08:00:00,08:00:00,s,0,,\nx,09:00:00,09:00:00,r,1,,\nu,10:00:00,10:00:00,h,0,,\nu,10:05:00,10:05:00,i,1,,\nm,11:00:00,11:00:00,i,0,,\nm,11:05:00,11:05:00,h,1,,",
+		"calendar":       "monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date,service_id\n1,1,1,1,1,1,1,20261201,20261231,1",
+		"calendar_dates": "service_id,date,exception_type",
+	}
+	write := func() {
+		t.Helper()
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for name, rows := range tables {
+			w, err := z.Create(name + ".txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.Write([]byte(rows)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(input, b.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	if err := compactLocal(input, target); err != nil {
+		t.Fatal(err)
+	}
+	// An incomplete update must leave the previous subset intact.
+	delete(tables, "stop_times")
+	write()
+	if err := compactLocal(input, target); err == nil {
+		t.Fatal("missing stop times accepted")
+	}
+	table, err := readNational(target, localTransit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"x": "tram", "u": "u", "m": "bus"} {
+		if tr := table.trips[id]; tr == nil || tr.route.mode != want {
+			t.Fatalf("missing %s in shared local timetable", want)
+		}
+	}
+	z, err := zip.OpenReader(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	a := archive{}
+	for _, f := range z.File {
+		a[f.Name] = f
+	}
+	checks := map[string][2]string{
+		"stops":      {"stop_id", "pqrhi"},
+		"stop_times": {"trip_id", "xxuumm"},
+		"trips":      {"trip_id", "xum"},
+		"agency":     {"agency_id", "134"},
+		"routes":     {"route_id", "acd"},
+	}
+	for name, check := range checks {
+		var got string
+		err := a.read(name, check[0], func(row []string) { got += row[0] })
+		if err != nil || got != check[1] {
+			t.Fatalf("%s returned %q, want %q (%v)", name, got, check[1], err)
+		}
+	}
+}

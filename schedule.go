@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -107,7 +108,12 @@ func (a archive) read(name, fields string, consume func([]string)) error {
 		return err
 	}
 	defer stream.Close()
-	reader := csv.NewReader(stream)
+	// MVV puts a UTF-8 BOM before some quoted column names.
+	input := bufio.NewReader(stream)
+	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
+		input.Discard(3)
+	}
+	reader := csv.NewReader(input)
 	reader.ReuseRecord = true
 	header, err := reader.Read()
 	if err != nil {
@@ -228,7 +234,7 @@ func (a archive) countStops(stops map[string]*Platform) (map[string]int, error) 
 	return local, nil
 }
 
-func (a archive) loadTrips(counts map[string]int, vrs bool) (map[string]*Trip, error) {
+func (a archive) loadTrips(counts map[string]int, stopPrefix string) (map[string]*Trip, error) {
 	services, err := a.services()
 	if err != nil {
 		return nil, err
@@ -238,6 +244,7 @@ func (a archive) loadTrips(counts map[string]int, vrs bool) (map[string]*Trip, e
 		"109": "s", "2": "rail", "100": "rail", "106": "rail",
 		"402": "u", "702": "bus", "1200": "ferry", "4": "ferry", "715": "bus",
 	}
+	vrs := stopPrefix == colognePrefix
 	routes := map[string]Route{}
 	columns := "route_id route_short_name route_type"
 	if vrs {
@@ -253,6 +260,10 @@ func (a archive) loadTrips(counts map[string]int, vrs bool) (map[string]*Trip, e
 				if mode == "rail" && strings.HasPrefix(line, "S") {
 					mode = "s"
 				}
+			}
+			// MVV labels the S-Bahn as type 0, the same as a tram.
+			if stopPrefix == munichPrefix && (mode == "tram" || mode == "rail") && len(line) > 1 && line[0] == 'S' && number(strings.TrimSpace(line[1:])) > 0 {
+				mode = "s"
 			}
 			routes[r[0]] = Route{r[0], line, mode}
 		}
@@ -313,13 +324,24 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 	if err != nil {
 		return nil, err
 	}
-	// VRS platform names include a platform number. Use the station's
+	// VRS and MVV platform names include a platform number. Use the station's
 	// canonical name for search, favorites and the interchange with ICE.
-	vrs := stopPrefix == colognePrefix
-	if vrs {
+	if stopPrefix == colognePrefix || stopPrefix == munichPrefix {
 		for _, p := range stops {
 			if parent := stops[p.group]; parent != nil {
 				p.name = parent.name
+			}
+			if stopPrefix == munichPrefix {
+				// MVV separates the underground and surface platforms
+				// from the rail platforms at the central interchange.
+				switch p.group {
+				case "de:09162:6", "de:09162:100":
+					p.group, p.name = "de:09162:100", "München Hbf"
+				case "de:09162:5":
+					p.name = "München Ost"
+				case "de:09162:10":
+					p.name = "München-Pasing"
+				}
 			}
 		}
 	}
@@ -327,7 +349,7 @@ func (a archive) loadTimes(stopPrefix string) ([]*Trip, error) {
 	if err != nil {
 		return nil, err
 	}
-	trips, err := a.loadTrips(counts, vrs)
+	trips, err := a.loadTrips(counts, stopPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -488,13 +510,24 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	modified := a["trips.txt"].Modified
 	// Some repackaged archives omit ZIP timestamps. Use the date of the
 	// cached download instead of the ZIP epoch in that case.
-	if modified.Year() < 2000 {
+	if modified.Year() < 2000 || stopPrefix == munichPrefix {
 		if info, err := os.Stat(filename); err == nil {
-			modified = info.ModTime()
+			modified = info.ModTime().In(berlin)
 		}
 	}
 	net := &Network{trips: trips, rail: rail, version: modified.Format("02.01.2006"),
 		revision: fmt.Sprintf("%x-%x", a["stop_times.txt"].CRC32, a["stops.txt"].CRC32)}
+	if stopPrefix == munichPrefix && a["feed_info.txt"] != nil {
+		// MVV attribution includes the retrieval date and feed version.
+		err := a.read("feed_info", "feed_version", func(row []string) {
+			if row[0] != "" {
+				net.version += " · Version " + row[0]
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	net.indexStations()
 	// Load only the shapes referenced by local trips. Waiting until after
 	// stop indexing avoids keeping the raw geometry and CSV lookup tables
@@ -528,5 +561,8 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 		return nil, err
 	}
 	net.linkPaths(shapes)
+	if stopPrefix == munichPrefix {
+		linkMunichPaths(net)
+	}
 	return net, nil
 }

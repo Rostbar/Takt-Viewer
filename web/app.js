@@ -460,7 +460,8 @@ function showInfo(){
     const status=tr(
       count(n)+' von '+count(list.length)+' Fahrten mit Prognose',
       count(n)+' of '+count(list.length)+' trips with predictions')
-    return title+' · '+status+'<small>'+tr('Echtzeit ','Feed ')+stamp+tr(' · Datenstand ',' · Timetable data ')+esc(f.Version)+'</small>'
+    const versionLabel=area.id==='muenchen'?tr(' · Abruf ',' · Retrieved '):tr(' · Datenstand ',' · Timetable data ')
+    return title+' · '+status+'<small>'+tr('Echtzeit ','Feed ')+stamp+versionLabel+esc(f.Version)+'</small>'
   }).join('')
   if(!$('about').open) $('about').showModal()
 }
@@ -534,19 +535,27 @@ async function poll(remainingFastPolls=5){
       favoriteIDs=resolveFavorites(favorites,stations)
       origin=destination=null
       trips=[]
+      const cityAliases=[['Köln','Koeln','Cologne'],['München','Muenchen','Munich']]
       searchIndex=stations.map((s,id)=>{
         const full=s.Name.replace(/^(S\+U|U|S) /,'')
-        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln)[-, ]+/,'')
+        const name=full.replace(/^(Hamburg|Bremen|Berlin|Köln|München)[-, ]+/,'')
         const short=full.replace(/\(Oldb\)/gi,'')
         const names=[name,s.Name,name.replace(/\(Oldb\)/gi,'').replace(/Hbf\b/i,'Hauptbahnhof'),
           short.replace(/Hbf\b/i,'Hauptbahnhof'),short.replace(/Hauptbahnhof/i,'Hbf')]
-        if(full.includes('Köln')){
-          for(const prefix of ['Koeln','Cologne']){
-            const alias=full.replace('Köln',prefix)
-            names.push(alias,alias.replace(/Hbf\b/i,'Hauptbahnhof'))
+        // Most MVV stop names omit the city, e.g. "Marienplatz".
+        const qualified=s.Region==='muenchen' && !full.includes('München')?'München '+full:full
+        if(qualified!==full) names.push(qualified)
+        for(const [cityName,ascii,english] of cityAliases){
+          if(!qualified.includes(cityName)) continue
+          for(const prefix of [ascii,english]){
+            const alias=qualified.replace(cityName,prefix)
+            names.push(alias)
+            if(/Hbf\b/i.test(alias)) names.push(alias.replace(/Hbf\b/i,'Hauptbahnhof'))
           }
-          if(full==='Köln Hbf') names.push('Cologne central station','Cologne main station')
+          if(full===cityName+' Hbf') names.push(english+' central station',english+' main station')
         }
+        if(full==='München Ost') names.push('Ostbahnhof','München Ostbahnhof','Muenchen Ostbahnhof','Munich Ostbahnhof','Munich East')
+        if(full==='Flughafen München') names.push('München Flughafen','Muenchen Flughafen','Munich Airport','MUC')
         return {...s,id,names:names.map(normalize)}
       })
       if(page==='favorites') showFavorites()

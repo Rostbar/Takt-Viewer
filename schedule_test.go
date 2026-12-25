@@ -11,9 +11,6 @@ import (
 // A trip can reach the city only after several outer stops. A second trip
 // interleaved into the same file must not affect its count or geometry.
 func TestLocalTimetable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "example.zip")
-	var file bytes.Buffer
-	z := zip.NewWriter(&file)
 	files := map[string]string{
 		"calendar":       "service_id,start_date,end_date,sunday,monday,tuesday,wednesday,thursday,friday,saturday\ns,20260101,20261231,1,1,1,1,1,1,1",
 		"calendar_dates": "service_id,date,exception_type",
@@ -37,6 +34,28 @@ local,53.01,8.1,1
 outer,53,8.3,1
 local,53,8.3,3`,
 	}
+	path := writeTimetable(t, files)
+	n, err := loadNetwork(path, "de:02000:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(n.trips) != 1 || len(n.stations) != 3 {
+		t.Fatal("unexpected region filter", len(n.trips), len(n.stations))
+	}
+	trip := n.trips[0]
+	if trip.id != "a" || len(trip.times) != 3 || cap(trip.times) != 3 || trip.times[1].stop.name != "City" || trip.times[2].arr != 87120 {
+		t.Fatal("incorrect stop order or allocation", trip)
+	}
+	if len(trip.path.points) != 4 || trip.path.points[1] != (Point{53.01, 8.1}) {
+		t.Fatal("missing route geometry", trip.path)
+	}
+}
+
+func writeTimetable(t *testing.T, files map[string]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "example.zip")
+	var file bytes.Buffer
+	z := zip.NewWriter(&file)
 	for name, text := range files {
 		w, err := z.Create(name + ".txt")
 		if err != nil {
@@ -52,18 +71,5 @@ local,53,8.3,3`,
 	if err := os.WriteFile(path, file.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	n, err := loadNetwork(path, "de:02000:", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(n.trips) != 1 || len(n.stations) != 3 {
-		t.Fatal("unexpected region filter", len(n.trips), len(n.stations))
-	}
-	trip := n.trips[0]
-	if trip.id != "a" || len(trip.times) != 3 || cap(trip.times) != 3 || trip.times[1].stop.name != "City" || trip.times[2].arr != 87120 {
-		t.Fatal("incorrect stop order or allocation", trip)
-	}
-	if len(trip.path.points) != 4 || trip.path.points[1] != (Point{53.01, 8.1}) {
-		t.Fatal("missing route geometry", trip.path)
-	}
+	return path
 }

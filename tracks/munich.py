@@ -1,0 +1,79 @@
+"""Extract directed Munich routes from an Overpass export, independent of GTFS.
+
+Run python tracks/munich.py munich.json with the output of this query:
+[out:json][timeout:135];
+(rel[route~"^(tram|subway|bus)$"][ref](48.05,11.36,48.26,11.78);
+ rel[route=train][ref~"^(S|RB|RE) *[0-9]"](48.05,11.36,48.26,11.78););
+out body; way(r);out skel geom;
+Source © OpenStreetMap contributors, ODbL 1.0.
+"""
+import gzip
+import json
+import sys
+from collections import defaultdict
+
+
+def chains(ways):
+    """Orient the ways in route order, breaking at gaps in the OSM data."""
+    chain = []
+    for i, way in enumerate(ways):
+        if chain and chain[-1] not in (way[0], way[-1]):
+            yield chain
+            chain = []
+        if not chain:
+            if i + 1 < len(ways) and way[0] in (ways[i + 1][0], ways[i + 1][-1]):
+                way = way[::-1]
+            chain = way[:]
+        else:
+            chain.extend(way[1:] if chain[-1] == way[0] else way[-2::-1])
+    if chain:
+        yield chain
+
+
+def simplify(points, tolerance):
+    """Douglas-Peucker in local coordinates, preserving sharp turns."""
+    lat, lon = points[0]
+    dx = (points[-1][0] - lat) * 111000
+    dy = (points[-1][1] - lon) * 74000
+    length2 = dx * dx + dy * dy
+    worst, split = tolerance ** 2, 0
+    for i, (x, y) in enumerate(points[1:-1], 1):
+        x, y = (x - lat) * 111000, (y - lon) * 74000
+        f = min(1, max(0, (x * dx + y * dy) / (length2 or 1)))
+        d = (x - f * dx)**2 + (y - f * dy)**2
+        if d > worst:
+            worst, split = d, i
+    if not split:
+        return [points[0], points[-1]]
+    return simplify(points[:split+1], tolerance)[:-1] + simplify(points[split:], tolerance)
+
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    data = json.load(source)
+if "remark" in data:
+    raise ValueError(data["remark"])
+ways = {e["id"]: e for e in data["elements"] if e["type"] == "way"}
+lines = defaultdict(set)
+for relation in data["elements"]:
+    if relation["type"] != "relation":
+        continue
+    tags = relation["tags"]
+    mode = tags["route"]
+    if mode == "bus" and "MVV" not in tags.get("network:short", ""):
+        continue
+    line = mode + "/" + tags["ref"].replace(" ", "")
+    parts = [ways[m["ref"]] for m in relation["members"]
+             if m["type"] == "way" and m["role"] in ("", "forward", "backward")]
+    coords = {node: (round(p["lat"], 5), round(p["lon"], 5))
+              for w in parts for node, p in zip(w["nodes"], w["geometry"])}
+    for chain in chains([w["nodes"] for w in parts]):
+        route = simplify([coords[i] for i in chain], 5 if mode == "train" else 2.5)
+        if len(route) > 2:
+            lines[line].add(tuple(route))
+
+export = {"source": "© OpenStreetMap contributors, ODbL 1.0",
+          "date": data["osm3s"]["timestamp_osm_base"],
+          "lines": {key: sorted(lines[key]) for key in sorted(lines)}}
+print(export["date"], len(lines), "lines")
+with gzip.GzipFile("tracks/munich.json.gz", "wb", mtime=0) as out:
+    out.write(json.dumps(export, separators=(",", ":")).encode())
