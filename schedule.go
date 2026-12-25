@@ -18,10 +18,12 @@ import (
 type Point [2]float64
 
 type Station struct {
-	Name   string
-	Region string
-	Point  Point
-	Modes  []string
+	Name          string
+	Region        string
+	Point         Point
+	Modes         []string
+	InLowerSaxony bool         `json:"InLowerSaxony,omitempty"`
+	Taxi          *TaxiService `json:"Taxi,omitempty"`
 }
 
 type Call struct {
@@ -587,7 +589,8 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	// in memory at the same time.
 	shapes := map[string][]Point{}
 	if net.lowerSaxony != nil {
-		trips = append(slices.Clip(trips), net.lowerSaxony.trips...)
+		net.separateBeverstedtTaxis()
+		trips = append(slices.Clip(net.trips), net.lowerSaxony.trips...)
 	}
 	for _, t := range trips {
 		if t.shape != "" {
@@ -618,6 +621,8 @@ func loadNetwork(filename, stopPrefix string, rail *RailIndex) (*Network, error)
 	}
 	net.linkPaths(shapes)
 	if net.lowerSaxony != nil {
+		// Beverstedt's local buses are in the VBN part of Connect.
+		linkBeverstedtPaths(net)
 		net.lowerSaxony.linkPaths(shapes)
 		linkLowerSaxonyPaths(net.lowerSaxony)
 	}

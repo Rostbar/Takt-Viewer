@@ -22,6 +22,9 @@ var dortmundRoutes []byte
 //go:embed tracks/niedersachsen.json.gz
 var lowerSaxonyRoutes []byte
 
+//go:embed tracks/beverstedt.json.gz
+var beverstedtRoutes []byte
+
 func readCityRoutes(routes []byte) (map[string][][]Point, error) {
 	r, err := gzip.NewReader(bytes.NewReader(routes))
 	if err != nil {
@@ -83,6 +86,10 @@ func linkDortmundPaths(n *Network) {
 
 func linkLowerSaxonyPaths(n *Network) {
 	linkCityPaths(n, "Niedersachsen", lowerSaxonyRoutes)
+}
+
+func linkBeverstedtPaths(n *Network) {
+	linkCityPaths(n, "Beverstedt", beverstedtRoutes)
 }
 
 func linkCityPaths(n *Network, city string, routes []byte) {

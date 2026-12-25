@@ -20,6 +20,58 @@ func lowerSaxonyName(name string) string {
 	return name
 }
 
+// KVG lists these Beverstedt routes as advance-booking shared taxis.
+// Connect encodes them as buses with ordinary pickup rules. A line number
+// alone is ambiguous, including within VBN, so also check the served stops.
+// https://kvg-bus.de/cuxhaven/mobilitaet/anruf-sammel-taxi-ast/
+func beverstedtAST(t *Trip) bool {
+	if t.route.mode != "bus" {
+		return false
+	}
+	switch t.route.line {
+	case "41", "42", "43", "44", "45", "46", "47", "48", "59":
+		return slices.ContainsFunc(t.times, func(c Timing) bool {
+			return strings.HasPrefix(c.stop.name, "Beverstedt ")
+		})
+	}
+	return false
+}
+
+type TaxiService struct {
+	Lines []string
+	Only  bool
+}
+
+// Index the stops first so even taxi-only stops still appear on the map.
+// Keep the booking information, but never invent unconfirmed vehicle trips.
+func (n *Network) separateBeverstedtTaxis() {
+	regular := make([]bool, len(n.stations))
+	n.trips = slices.DeleteFunc(n.trips, func(t *Trip) bool {
+		taxi := beverstedtAST(t)
+		for _, c := range t.times {
+			id := c.stop.station
+			if !taxi {
+				regular[id] = true
+				continue
+			}
+			s := &n.stations[id]
+			if s.Taxi == nil {
+				s.Taxi = &TaxiService{}
+			}
+			if !slices.Contains(s.Taxi.Lines, t.route.line) {
+				s.Taxi.Lines = append(s.Taxi.Lines, t.route.line)
+			}
+		}
+		return taxi
+	})
+	for id, s := range n.stations {
+		if s.Taxi != nil {
+			slices.Sort(s.Taxi.Lines)
+			s.Taxi.Only = !regular[id]
+		}
+	}
+}
+
 // A Connect trip belongs to exactly one network. Keep all stops of trips
 // entering the original Bremen tariff area there. Each index assigns its
 // own station numbers, so copy the platforms used by the second region.

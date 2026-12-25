@@ -157,18 +157,18 @@ type Departure struct {
 	Live                 bool
 }
 
-func departures(rides []*Ride, station, now int) []Departure {
+func departures(rides []*Ride, station, from, to, limit int) []Departure {
 	result := []Departure{}
 	for _, r := range rides {
 		_, last := limits(r.Calls)
 		for i, c := range r.Calls[:last] {
-			if c.Station == station && !c.Skipped && !c.NoBoard && c.Dep >= now && c.Dep <= now+7200 {
+			if c.Station == station && !c.Skipped && !c.NoBoard && c.Dep >= from && c.Dep <= to {
 				result = append(result, Departure{r.ID, r.Line, r.Mode, r.Head, c.Dep, c.Dep - r.Start - int(r.Trip.times[i].dep), c.Live})
 			}
 		}
 	}
 	slices.SortFunc(result, func(a, b Departure) int { return a.Dep - b.Dep })
-	return result[:min(len(result), 40)]
+	return result[:min(len(result), limit)]
 }
 
 type TravelLeg struct {
@@ -237,6 +237,14 @@ func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 	var output any
 	switch req.URL.Path {
 	case "/api/stations":
+		// A stop's geographic location can differ from its timetable network.
+		// Annotate only this response, keeping the shared network unchanged.
+		for i, s := range net.stations {
+			switch s.Region {
+			case "bremen", "hamburg", "ice":
+				net.stations[i].InLowerSaxony = inLowerSaxony(s.Point)
+			}
+		}
 		output = map[string]any{"Stations": net.stations, "Version": net.version}
 	case "/api/live":
 		vehicles := []Journey{}
@@ -257,12 +265,7 @@ func (cities Cities) api(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, "Haltestelle fehlt", 400)
 			return
 		}
-		rides := net.window(now, now+7200, id)
-		// Apply the ICE view before truncating a busy hub's departure board.
-		if q.Get("mode") == "ice" {
-			rides = slices.DeleteFunc(rides, func(r *Ride) bool { return r.Mode != "ice" })
-		}
-		output = departures(rides, id, now)
+		output = net.departureBoard(id, now, q.Get("mode") == "ice", q.Get("later") == "1")
 	case "/api/plan":
 		from := validIndex(q.Get("from"), len(net.stations))
 		to := validIndex(q.Get("to"), len(net.stations))

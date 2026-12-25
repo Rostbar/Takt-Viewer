@@ -1,4 +1,5 @@
-import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, normalize, duration, city, networks, chooseCity } from './ui.js'
+import { $, tr, now, clock, prediction, esc, modes, icon, modeIcon, badge, duration, city, networks, chooseCity, place } from './ui.js'
+import { normalize, matchPlaces, nearbyStops, nearTown } from './places.js'
 import { initMap, updateMap, position, focusCity, updatePins } from './map.js'
 import { favoritesKey, loadFavorites, saveFavorites, resolveFavorites } from './favorites.js'
 
@@ -16,7 +17,15 @@ const iceBoard=id=>iceOnly() && stations[id].Modes.includes('ice')
 const onRoute=()=>page==='plan'||page==='results'
 const regionNames=Object.values(networks)
 const rideRegion=v=>v.ID.split('/',1)[0]
-const regionLabel=v=>networks[v.Region||rideRegion(v)]?.name||''
+function regionLabel(v){
+  if(v.slug){
+    const near=nearTown(v)
+    return tr('Ort · ','Place · ')+(near?tr('bei ','near ')+near:networks.niedersachsen.name)
+  }
+  const network=networks[v.Region||rideRegion(v)]?.name||''
+  if(v.Taxi?.Only) return tr('Nur Anruf-Sammel-Taxi','Shared taxi only')
+  return v.InLowerSaxony?networks.niedersachsen.name+' · '+tr('Netz '+network,network+' network'):network
+}
 const lineLabel=v=>v.Mode==='ice'?esc(v.Line):modeName(v.Mode)+' '+esc(v.Line)
 function syncStatus(){
   if(!lastSuccess || now()-lastSuccess>60) return
@@ -100,15 +109,17 @@ function home(focus=false){
   selectedLine=null
   content.innerHTML=`
     <div class="homeSearch">
-      ${queryInput('search',tr('Linie oder Haltestelle suchen','Find a line or stop'))}
+      ${queryInput('search',tr('Ort, Linie oder Haltestelle','Find a place, line or stop'))}
       ${starButton('favorites',tr('Favoriten','Favorites'))}
     </div>
+    ${place?'<section id="nearby"></section>':''}
     <section class="filterList">
       <div class="groupTitle"><h3>${tr('Verkehrsmittel','Transport modes')}</h3><button class="link" id="toggleAll"></button></div>
       ${keys.map(k=>`<button class="filter" role="switch" id="mode-${k}">${modeIcon(k)} <span>${modeName(k)}</span><b id="count-${k}"></b><i class="toggle"></i></button>`).join('')}
       <button class="filter stations" id="stops" role="switch"><i class="stopIcon">${icon('stop')}</i><span>${tr('Haltestellen','Stops')}</span><i class="toggle"></i></button>
     </section>
     <button class="footnote" id="details">${icon('info')}<span id="total"></span>${icon('right')}</button>`
+  if(place) showNearby()
   search('search',id=>showStation(id),true)
   $('favorites').onclick=showFavorites
   syncFavoriteStar()
@@ -130,6 +141,34 @@ function home(focus=false){
   syncFilters()
   update(focus)
 }
+function taxiLink(){
+  return `<a class="astLink" href="https://kvg-bus.de/cuxhaven/mobilitaet/anruf-sammel-taxi-ast/" target="_blank" rel="noopener">${tr('Anruf-Sammel-Taxi · Anmeldung bei der KVG','Shared taxi · Book with KVG')}${icon('right')}</a>`
+}
+function showNearby(){
+  const stops=nearbyStops(place.Point,stations)
+  const distance=meters=>meters<1000?Math.round(meters)+' m':count(Math.round(meters/100)/10)+' km'
+  const reset=tr('Zurück zur Landesansicht','Back to state overview')
+  $('nearby').innerHTML=`<div class="titleRow"><h2>${esc(place.Name)}</h2>
+      <button class="plain" id="closePlace" title="${reset}" aria-label="${reset}">${icon('close')}</button></div>
+    <small>${tr('Haltestellen · Luftlinie vom Ortskern','Stops · Straight-line distance from centre')}</small>
+    ${stops.map(({id,meters},i)=>`<button class="nearStop" ${i>=3?'hidden':''}>
+      ${icon('pin')}<span>${stationName(id)}${stations[id].Taxi?.Only?'<small>'+tr('Nur Anruf-Sammel-Taxi','Shared taxi only')+'</small>':''}</span><small>${distance(meters)}</small>${icon('right')}
+    </button>`).join('')}
+    ${stops.length>3?'<button class="link" id="moreStops" aria-expanded="false">'+tr('Mehr Haltestellen','More stops')+'</button>':''}
+    ${stops.some(({id})=>stations[id].Taxi)?taxiLink():''}
+    ${!stops.length?'<p class="hint">'+tr('Keine Haltestellen im Umkreis von 5 km geladen.','No stops loaded within 5 km.')+'</p>':''}`
+  $('closePlace').onclick=()=>jump('niedersachsen')
+  const rows=Array.from($('nearby').querySelectorAll('.nearStop'))
+  rows.forEach((b,i)=>b.onclick=()=>showStation(stops[i].id))
+  const more=$('moreStops')
+  if(more) more.onclick=()=>{
+    const expand=more.getAttribute('aria-expanded')==='false'
+    more.setAttribute('aria-expanded',expand)
+    more.textContent=expand?tr('Weniger anzeigen','Show less'):tr('Mehr Haltestellen','More stops')
+    rows.slice(3).forEach(b=>b.hidden=!expand)
+  }
+}
+
 function running(){
   const time=now()
   return vehicles.filter(v=>v.Start<=time && time<v.Stops.at(-1).Arr)
@@ -186,7 +225,7 @@ function showFavorites(){
   content.innerHTML=titleRow(tr('Favoriten','Favorites'))+
     (favorites.length?`<div class="favoriteList">${favorites.map((saved,i)=>{
       const id=favoriteIDs[i], stop=stations[id]||saved
-      const area=networks[stop.Region]?.name
+      const area=regionLabel(stop)
       const status=id===null?tr('Derzeit nicht verfügbar','Currently unavailable'):''
       const label=tr('Aus Favoriten entfernen','Remove from favorites')+' · '+esc(stop.Name)
       return `<div class="favoriteRow">
@@ -228,20 +267,27 @@ function search(inputId,choose,includeLines=false){
       }
     }
     const score=s=>{
-      const local=city.id==='ice'?s.Modes.includes('ice'):s.Region===city.id
+      const local=city.id==='ice'?s.Modes.includes('ice'):s.Region===city.id || (city.id==='niedersachsen' && s.InLowerSaxony)
       const match=s.names.includes(q)?1000:s.names[0].startsWith(q)?400:0
-      return match+(local?100:0)+s.Modes.length*25-s.names[0].length
+      return match+(local?100:0)+s.Modes.length*25-s.names[0].length-(s.Taxi?.Only?80:0)
     }
     // Score each stop once even for broad searches across a whole state.
     const matches=searchIndex.filter(s=>s.names.some(name=>name.includes(q)))
       .map(stop=>({stop,rank:score(stop)})).sort((a,b)=>b.rank-a.rank).slice(0,9).map(m=>m.stop)
     const lineItems=Array.from(lines.values()).sort((a,b)=>a.Line.length-b.Line.length||Number(rideRegion(b)===city.id)-Number(rideRegion(a)===city.id)||a.Line.localeCompare(b.Line))
+    // The planner needs an actual boarding stop, never a settlement centre.
+    const towns=includeLines?matchPlaces(q):[]
+    const first=matches[0]
+    const exactPlace=towns.some(p=>p.key===q || p.alias===q)
+    const localStop=first && first.Region===city.id && city.id!=='niedersachsen'
+    const stopFirst=first && (exactPlace?localStop && first.names.includes(q):localStop || first.names.includes(q))
+    matches.splice(stopFirst?1:0,0,...towns)
     items=[...lineItems.slice(0,4),...matches]
     renderItems()
   }
   function renderItems(){
     box.innerHTML=items.map((s,i)=>`<button type="button" class="suggest ${i===0?'marked':''} ${favoriteIDs.includes(s.id)?'savedStop':''}">
-      ${s.Line?badge(s):favoriteIDs.includes(s.id)?icon('star'):icon('pin')}<span>${s.Mode==='ice'?tr('Fernverkehr','High-speed rail'):s.Line?lineLabel(s):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
+      ${s.slug?icon('map'):s.Line?badge(s):favoriteIDs.includes(s.id)?icon('star'):icon('pin')}<span>${s.Mode==='ice'?tr('Fernverkehr','High-speed rail'):s.Line?lineLabel(s):esc(s.Name)}<small>${esc(regionLabel(s))}</small></span>
       ${s.Modes?s.Modes.map(k=>`<i style="background:${modes[k].color}"></i>`).join(''):icon('right')}</button>`).join('')||
       `<p class="message">${tr('Keine Treffer','No matches')}</p>`
     Array.from(box.querySelectorAll('button')).forEach((el,i)=>el.onclick=()=>pick(i))
@@ -251,7 +297,8 @@ function search(inputId,choose,includeLines=false){
     if(!s) return
     box.hidden=true
     field.value=s.Name||s.Line
-    if(s.Line) showLine(s)
+    if(s.slug) jump('niedersachsen',s)
+    else if(s.Line) showLine(s)
     else choose(s.id)
     field.blur()
   }
@@ -306,9 +353,11 @@ async function showStation(id,focus=true){
   if(page!=='station') fromFavorites=page==='favorites'
   const token=enter('station',id)
   selectedLine=null
+  const taxi=stations[id].Taxi
   content.innerHTML=titleRow(stationName(id),'back',starButton('favorite',''))+`<div class="actions"><button id="asFrom">${icon('center')}${tr('Als Start','Start here')}</button><button id="asTo">${icon('pin')}${tr('Als Ziel','End here')}</button></div>
-    <h3 class="sub">${iceBoard(id)?tr('ICE-Abfahrten','ICE departures'):tr('Nächste Abfahrten','Next departures')}</h3><div id="rows"><p class="message">…</p></div>`
-  $('back').onclick=()=>fromFavorites?showFavorites():home()
+    ${taxi?`<div class="taxiInfo"><strong>AST ${esc(taxi.Lines.join(', '))}</strong><small>${taxi.Only?tr('Hier halten nur Sammeltaxis mit Voranmeldung.','Only pre-booked shared taxis serve this stop.'):tr('Nur nach Voranmeldung. Im Routenplaner nicht enthalten.','Advance booking required. Excluded from route planning.')}</small>${taxiLink()}</div>`:''}
+    <h3 class="sub" ${taxi?.Only?'hidden':''}>${iceBoard(id)?tr('ICE-Abfahrten','ICE departures'):tr('Nächste Abfahrten','Next departures')}</h3><div id="rows"><p class="message">…</p></div>`
+  $('back').onclick=()=>fromFavorites?showFavorites():home(!!place)
   syncFavoriteStar()
   $('favorite').onclick=()=>changeFavorites(favoriteIDs.includes(id)?
     favorites.filter((_,i)=>favoriteIDs[i]!==id):[stations[id],...favorites])
@@ -317,12 +366,27 @@ async function showStation(id,focus=true){
   update(focus)
   await refreshStation(token,id)
 }
+const dayFormat=locale=>new Intl.DateTimeFormat(locale,{
+  weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Berlin'
+})
+const dates={de:dayFormat('de-DE'),en:dayFormat('en-GB')}
+const serviceDate=sec=>dates[tr('de','en')].format(sec*1000)
 async function refreshStation(token,id){
+  if(stations[id].Taxi?.Only){
+    $('rows').hidden=true
+    return
+  }
   try{
-    const deps=await api('departures?station='+id+(iceBoard(id)?'&mode=ice':''))
+    const deps=await api('departures?later=1&station='+id+(iceBoard(id)?'&mode=ice':''))
     if(token!==requestID) return
-    $('rows').innerHTML=deps.map(d=>`<button class="departure" data-ride="${esc(d.ID)}">${badge(d)}<span>${esc(d.Head)}</span><b>${clock(d.Dep)}<small>${prediction(d)}</small></b></button>`).join('')||
-      `<p class="message">${tr('Keine Abfahrten in den nächsten zwei Stunden.','No departures in the next two hours.')}</p>`
+    let day=serviceDate(now())
+    $('rows').innerHTML=deps.map(d=>{
+      const date=serviceDate(d.Dep)
+      const heading=date===day?'':'<h3 class="boardDay">'+date+'</h3>'
+      day=date
+      return heading+`<button class="departure" data-ride="${esc(d.ID)}">${badge(d)}<span>${esc(d.Head)}</span><b>${clock(d.Dep)}<small>${prediction(d)}</small></b></button>`
+    }).join('')||
+      `<p class="message">${tr('Keine Abfahrten in den nächsten sieben Tagen gefunden.','No departures found in the next seven days.')}</p>`
     bindRides()
   }catch{if(token===requestID) $('rows').textContent=tr('Abfahrten nicht verfügbar.','Departures unavailable.')}
 }
@@ -364,9 +428,10 @@ function rideProgress(){
   const current=p?(p.waiting?p.i-1:p.i):pending?0:v.Stops.length-1
   const s=v.Stops[current]
   const label=p?(p.waiting?tr('Am Halt','At stop'):tr('Nächster Halt','Next stop')):pending?tr('Abfahrt','Departure'):tr('Angekommen','Arrived')
+  const future=pending && serviceDate(s.Dep)!==serviceDate(now())?' · '+serviceDate(s.Dep):''
   const straight=v.Mode==='ice' && p && !p.waiting && s.Index-v.Stops[current-1].Index===1
   const estimate=straight?tr('Luftlinie · geschätzt','Straight-line estimate'):tr('Position geschätzt','Estimated position')
-  $('next').innerHTML=`<small>${label}</small><div><strong>${stationName(s.Station)}</strong><b>${clock(p?.waiting||pending?s.Dep:s.Arr)}</b></div><small>${prediction(s)} · ${estimate}</small>`
+  $('next').innerHTML=`<small>${label}${future}</small><div><strong>${stationName(s.Station)}</strong><b>${clock(p?.waiting||pending?s.Dep:s.Arr)}</b></div><small>${prediction(s)} · ${estimate}</small>`
   content.querySelectorAll('.call').forEach((el,i)=>{
     el.classList.toggle('past',i<current)
     el.classList.toggle('current',i===current)
@@ -469,8 +534,8 @@ function showInfo(){
   }).join('')
   if(!$('about').open) $('about').showModal()
 }
-function jump(id){
-  chooseCity(id)
+function jump(id,selected=null){
+  chooseCity(id,selected)
   // Keep the user's local filters intact while exploring the ICE network.
   filters=filtersForView()
   if(page!=='plan') home()
@@ -506,8 +571,9 @@ function back(){
   else if(page==='results') planner()
   else if(page==='ride' && selectedLine) showLine(selectedLine)
   else if(page==='station' && fromFavorites) showFavorites()
-  else if(page!=='all') home(page!=='station' && page!=='favorites')
+  else if(page!=='all') home((page!=='station' || !!place) && page!=='favorites')
   else if(mobile() && !panel.classList.contains('collapsed')) compact(true)
+  else if(place) jump('niedersachsen')
   else if(city.id!=='all') jump('all')
   else return false
   return true

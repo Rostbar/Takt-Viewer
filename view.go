@@ -103,6 +103,14 @@ func (v *mapView) addStation(s Station, byName map[string][]int) int {
 			}
 			v.shared[id] = append(v.shared[id], s.Region)
 		}
+		// A co-located stop from another network also has scheduled services.
+		if other.Taxi != nil || s.Taxi != nil {
+			taxi := other.Taxi
+			if taxi == nil {
+				taxi = s.Taxi
+			}
+			other.Taxi = &TaxiService{Lines: taxi.Lines}
+		}
 		other.Modes = slices.Clone(other.Modes)
 		for _, mode := range s.Modes {
 			if !slices.Contains(other.Modes, mode) {

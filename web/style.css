@@ -98,6 +98,20 @@ input:placeholder-shown+.clear{display:none}
 .suggest svg{color:#65717f;width:16px}
 .suggest i{width:7px;height:7px;border-radius:50%}
 .suggest:hover{background:#fff4b8}
+#nearby{margin-top:16px}
+#nearby .titleRow{justify-content:space-between;margin-bottom:0}
+#nearby>small{margin:0 0 8px}
+.nearStop{width:100%;text-align:left;justify-content:flex-start;font-size:13px;border-top:1px solid var(--hair);padding:10px 0}
+.nearStop svg{color:var(--gray);width:16px;height:16px}
+.nearStop span{flex:1;overflow-wrap:anywhere}
+.nearStop small{margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+#moreStops{margin:3px 0 0;padding-block:4px}
+.taxiInfo{margin:14px 0;padding:12px 14px;border-radius:12px;background:var(--paper);font-size:13px}
+.taxiInfo small{line-height:1.45}
+.astLink{display:flex;align-items:center;gap:4px;padding-top:7px;font-size:12px;color:#425163;text-underline-offset:3px}
+.astLink svg{width:14px;height:14px}
+.boardDay{font-size:13px;font-weight:650;color:#404b5a;background:var(--paper);padding:9px 10px;border-radius:8px;margin:6px 0}
+.boardDay+.departure{border-top:none}
 .groupTitle,.when{justify-content:space-between;margin:21px 0 10px}
 .link,.groupTitle>span{font-size:13px;color:var(--gray);font-weight:600}
 .link{border-radius:8px;text-decoration:underline;text-underline-offset:3px}

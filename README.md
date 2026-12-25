@@ -50,8 +50,10 @@ The desktop app caches about 310 MB of compressed timetables in the `data` folde
 
 ## Explore the network
 
-- Search across all networks by line or stop. Region labels distinguish identical line numbers.
-- In **Lower Saxony**, select a town to zoom in or search for a stop such as **Hannover Hbf**, **Göttingen** or **Braunschweig Hauptbahnhof**. The U-Bahn filter includes Hanover light rail. Select Lower Saxony again with the recenter button to return to the state overview.
+- Search across all networks by line or stop, or enter a place in Lower Saxony. Region labels distinguish identical line numbers.
+- In **Lower Saxony**, select a town on the map or search for a settlement such as [Beverstedt](http://127.0.0.1:8765/?city=niedersachsen&place=beverstedt), **Lunestedt** or **Appeln**. More village labels appear as you zoom in. For places with the same name, a nearby town helps identify the right one. Select the map icon in search results to see stops by straight-line distance from the centre. Close the place with **×** to return to the state overview. The route planner uses individual stops.
+- Hanover light rail uses the U-Bahn filter. A Lower Saxony stop can be served by the Bremen or Hamburg network. Regional counts still refer to the timetable provider.
+- If no departures are available in the next two hours, the stop board looks up to seven days ahead and shows up to six departures on the next day with service, which may be later today. In Beverstedt, KVG lists routes 41–48 and 59 as [shared taxis requiring a booking](https://kvg-bus.de/cuxhaven/mobilitaet/anruf-sammel-taxi-ast/). Takt marks taxi-only stops, links to the operator from the place and stop panels, and excludes these services from the live bus map and journey planning.
 - Find Cologne stops using Köln, Koeln or Cologne. The tram filter includes KVB light rail.
 - Choose **U-Bahn** for Dortmund’s Stadtbahn or **H-Bahn** for the university monorail. Search for **DO Hbf**, **TU Dortmund** or **Dortmund Airport**. The map excludes on-demand AST taxis.
 - Search for Munich stops using München, Muenchen or Munich. Try **Munich main station**, **Ostbahnhof** or **Marienplatz**.
@@ -97,6 +99,8 @@ Dortmund timetable adapted from [Verkehrsverbund Rhein-Ruhr AöR (VRR)](https://
 Munich timetable adapted from [Münchner Verkehrs- und Tarifverbund GmbH (MVV)](https://www.mvv-muenchen.de/service-hilfe/mvv-content-fuer-entwickler) under [CC BY](https://opendefinition.org/licenses/cc-by/). Open the status indicator to see the retrieval date and MVV feed version. Matching uses the same GTFS.DE local and regional data as Cologne.
 
 The independent route datasets for [Munich](tracks/munich.json.gz), [Dortmund](tracks/dortmund.json.gz) and [Lower Saxony](tracks/niedersachsen.json.gz) are adapted from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Export the relevant Overpass query in [tracks/city_routes.py](tracks/city_routes.py) to JSON. Regenerate the bundled routes with `python tracks/city_routes.py dortmund dortmund.json`, `python tracks/city_routes.py munich munich.json` or `python tracks/city_routes.py niedersachsen niedersachsen.json`.
+
+The [place index](web/place-data.js) and [bus routes around Beverstedt](tracks/beverstedt.json.gz) are independent extracts from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Export the Overpass queries in [tracks/places.py](tracks/places.py) and [tracks/city_routes.py](tracks/city_routes.py), then run `python tracks/places.py places.json` and `python tracks/city_routes.py beverstedt beverstedt.json`. The place index uses named city, town, village and hamlet nodes inside Lower Saxony. Place search runs locally.
 
 The [Lower Saxony boundary](tracks/lower_saxony.json.gz) is based on [OpenStreetMap relation 62771](https://www.openstreetmap.org/relation/62771) © OpenStreetMap contributors under ODbL 1.0. Export the query in [tracks/lower_saxony.py](tracks/lower_saxony.py) and run `python tracks/lower_saxony.py lower_saxony.json`.
 

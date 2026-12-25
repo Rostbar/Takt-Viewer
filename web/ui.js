@@ -1,3 +1,5 @@
+import { lookupPlace } from './places.js'
+
 const locale = location.hostname==='appassets.androidplatform.net' && !navigator.language.startsWith('de') ? 'en' : 'de'
 let lang = localStorage.getItem('takt-lang') || locale
 
@@ -18,16 +20,18 @@ export const networks = {
 }
 const overview = {id:'all',center:[51.05,10.19],bounds:[[47.7,6.15],[54.1,14.22]]}
 const picker = document.getElementById('city')
-export let city
-export function chooseCity(id) {
+export let city,place
+export function chooseCity(id,selected=null) {
   city=Object.hasOwn(networks,id)?networks[id]:overview
+  place=city.id==='niedersachsen'?selected:null
   picker.value=city.id
   localStorage.setItem('takt-view',city.id)
-  const url='?city='+city.id
+  const url='?city='+city.id+(place?'&place='+place.slug:'')
   history.replaceState(null,'',url)
   document.getElementById('brand').href=url
 }
-chooseCity(new URLSearchParams(location.search).get('city') || localStorage.getItem('takt-view'))
+const params=new URLSearchParams(location.search)
+chooseCity(params.get('city') || localStorage.getItem('takt-view'),lookupPlace(params.get('place')))
 window.addEventListener('pageshow',()=>{picker.value=city.id})
 
 export function tr(de,en) {
@@ -134,9 +138,6 @@ export function delay(stop) {
 export function prediction(stop) {
   const color=stop.Live ? (stop.Delay>=30?'late':'onTime') : 'muted'
   return `<span class="${color}">${delay(stop)}</span>`
-}
-export function normalize(text) {
-  return text.toLowerCase().replace(/ß/g,'ss').normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/[^a-z0-9]/g,'')
 }
 export function duration(a,b) {return Math.max(1,Math.round((b-a)/60))+' min'}
 

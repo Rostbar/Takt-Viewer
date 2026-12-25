@@ -21,6 +21,11 @@ rel["ISO3166-2"="DE-NI"][admin_level=4];map_to_area->.ni;
  rel[route=bus][ref](52.11,9.91,52.19,9.99););
 out body; way(r);out skel geom;
 
+Beverstedt and surrounding villages: python tracks/city_routes.py beverstedt beverstedt.json
+[out:json][timeout:100];
+rel[route=bus][ref](53.36,8.68,53.51,8.94);
+out body; way(r);out skel geom;
+
 Source © OpenStreetMap contributors, ODbL 1.0.
 """
 import argparse
@@ -65,7 +70,7 @@ def simplify(points, tolerance):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("city", choices=("munich", "dortmund", "niedersachsen"))
+parser.add_argument("city", choices=("munich", "dortmund", "niedersachsen", "beverstedt"))
 parser.add_argument("export")
 args = parser.parse_args()
 with open(args.export, encoding="utf-8") as source:
@@ -82,6 +87,9 @@ for relation in data["elements"]:
     ref = tags["ref"].replace(" ", "")
     if args.city == "munich":
         if mode == "bus" and "MVV" not in tags.get("network:short", ""):
+            continue
+    elif args.city == "beverstedt":
+        if mode != "bus" or tags.get("network:short") != "VBN":
             continue
     elif args.city == "niedersachsen":
         # The local timetable classifies Hannover Stadtbahn as U-Bahn.

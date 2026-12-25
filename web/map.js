@@ -1,4 +1,5 @@
-import { $, modes, now, delay, city, cities, tr, icon } from './ui.js'
+import { $, modes, now, delay, city, cities, tr, icon, place } from './ui.js'
+import { places, lookupPlace } from './places.js'
 
 const canvas=$('traffic')
 const ctx=canvas.getContext('2d')
@@ -6,12 +7,15 @@ const root=$('map')
 const areas=Object.values(cities)
 // The regional shortcuts zoom to stations without changing the timetable
 // or filters. Hannover is also the anchor of the regional overview pin.
+const beverstedt=lookupPlace('beverstedt')
 const towns=[
   ['Hannover',cities.niedersachsen.center],['Braunschweig',[52.2522,10.5404]],
   ['Oldenburg',[53.144,8.223]],['Osnabrück',[52.2731,8.0608]],
   ['Göttingen',[51.5367,9.9263]],['Emden',[53.3693,7.1954]],
-  ['Lüneburg',[53.2498,10.4199]],['Bremen',cities.bremen.center],['Hamburg',cities.hamburg.center]
-]
+  ['Lüneburg',[53.2498,10.4199]],['Bremen',cities.bremen.center],['Hamburg',cities.hamburg.center],
+  [beverstedt.Name,beverstedt.Point,beverstedt]
+].map(([Name,Point,target])=>({Name,Point,target}))
+const townButtons=[]
 const compact=()=>window.innerWidth<=720
 const xy=p=>[p[1],p[0]]
 function padding(){
@@ -118,7 +122,8 @@ function refreshView(){
 
 export function focusCity(){
   if(!project) return
-  if(city.bounds) fitBounds(city.bounds)
+  if(place) setCenter(place.Point,place.level===0?14.2:15)
+  else if(city.bounds) fitBounds(city.bounds)
   else setCenter(city.center,14.2)
 }
 
@@ -132,13 +137,13 @@ export async function initMap(click,jump){
     button.onclick=()=>jump(area.id)
     $('cities').appendChild(button)
   }
-  for(const [name,point] of towns){
+  // Reuse a small number of clickable labels as the user pans across villages.
+  for(let i=0;i<towns.length;i++){
     const button=document.createElement('button')
     button.className='areaPin townPin card'
-    button.id='town-'+name
     button.hidden=true
-    button.textContent=name
-    button.onclick=()=>setCenter(point,14.2)
+    button.onclick=()=>button.targetPlace?jump('niedersachsen',button.targetPlace):setCenter(button.point,14.2)
+    townButtons.push(button)
     $('cities').appendChild(button)
   }
   handler=click
@@ -356,7 +361,7 @@ function drawStations(zoom){
     }else if(iceStops){
       stopMarker(id,s.Point,modes.ice.color,3.8,zoom>=8.5)
     }else{
-      stopMarker(id,s.Point,'#67727f',choosingStops ? 4.5 : zoom>=15?3.8:zoom>=13?3:2.1,zoom>=(choosingStops?14:16))
+      stopMarker(id,s.Point,'#67727f',choosingStops ? 4.5 : zoom>=15?3.8:zoom>=13?3:2.1,zoom>=(choosingStops?14:place?15:16))
     }
   })
 }
@@ -414,30 +419,42 @@ function vehicle(ride,pos,p,small,focused){
 
 // The towns are close together on a phone. Shift labels to either side
 // of their stop or leave them out until there is room at a higher zoom.
-function townPins(){
+function townPins(zoom){
   const mobile=compact()
   const left=mobile?6:383, right=width-(mobile?56:10)
   const bottom=mobile?$('panel').getBoundingClientRect().top-10:height-28
   const boxes=[]
   ctx.font='750 12px DM, Arial, sans-serif'
-  for(const [name,point] of towns){
-    const button=$('town-'+name)
-    const p=project(point), w=Math.ceil(ctx.measureText(name).width)+19
-    button.hidden=true
+  const detail=zoom>=9.5
+  const bounds=getBounds()
+  const south=bounds.getSouth(),north=bounds.getNorth(),west=bounds.getWest(),east=bounds.getEast()
+  for(const town of detail?places:towns){
+    if(boxes.length===townButtons.length) break
+    const {Name:name,Point:point}=town
+    if(point[0]<south || point[0]>north || point[1]<west || point[1]>east) continue
+    const p=project(point)
     if(p.x<left || p.x>right || p.y<65 || p.y>bottom) continue
+    const w=Math.ceil(ctx.measureText(name).width)+19
+    if(w>right-left) continue
+    if(detail && boxes.some(b=>Math.abs(b.cx-p.x)<145 && Math.abs(b.cy-p.y)<95)) continue
     // Emden and Oldenburg otherwise stack at phone-sized scales.
     const below=mobile && name==='Oldenburg'
     for(const down of [below,!below]){
       const x=Math.max(left,Math.min(p.x-w/2,right-w))
       const y=p.y+(down?9:-38)
       if(y<58 || y+29>bottom || boxes.some(b=>Math.abs(b.y-y)<35 && x<b.right+6 && b.x<x+w+6)) continue
+      const button=townButtons[boxes.length]
+      button.id='town-'+(detail?town.slug:name)
+      button.point=point
+      button.targetPlace=detail?town:town.target
+      if(button.textContent!==name) button.textContent=name
       button.style.width=w+'px'
       button.style.left=Math.round(p.x)+'px'
       button.style.top=Math.round(p.y)+'px'
       button.style.setProperty('--anchor',Math.round(p.x-x)+'px')
       button.classList.toggle('below',down)
       button.hidden=false
-      boxes.push({x,y,right:x+w})
+      boxes.push({x,y,right:x+w,cx:p.x,cy:p.y})
       break
     }
   }
@@ -446,15 +463,18 @@ function townPins(){
 // The labels refer to each network's active trips, including trips
 // continuing outside the city. Marker positions stay geographically exact.
 function areaPins(zoom){
-  const show=zoom<9.5 && city.id!=='ice' && (mode==='all' || (mode==='plan' && !route.length))
+  const show=zoom<(city.id==='niedersachsen'?11.75:9.5) && city.id!=='ice' && (mode==='all' || (mode==='plan' && !route.length))
   $('cities').hidden=!show
   if(!show) return
+  for(const button of townButtons){
+    button.hidden=true
+    button.removeAttribute('id')
+  }
   if(city.id==='niedersachsen'){
     for(const area of areas) $('pin-'+area.id).hidden=true
-    townPins()
+    townPins(zoom)
     return
   }
-  for(const [name] of towns) $('town-'+name).hidden=true
   // At low zoom, place Hamburg and Bremen side by side to clear Dortmund.
   const split=zoom<5.8
   $('cities').classList.toggle('splitPins',split)
